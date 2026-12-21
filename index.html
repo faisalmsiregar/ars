@@ -150,7 +150,7 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
 </head>
 <body>
 <header class="top"><div class="wrap">
-  <a class="brand" href="#home">Autonomous Research <span>Studio</span><small>v9.6</small></a>
+  <a class="brand" href="#home">Autonomous Research <span>Studio</span><small>v9.7</small></a>
   <nav aria-label="Navigasi utama">
     <a href="#home" data-nav="home">Beranda</a>
     <a href="#articles" data-nav="articles">Artikel Saya</a>
@@ -1375,6 +1375,7 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
   function classify(e) {
     if (e instanceof StepError) return { code: e.code, msg: e.message, retryable: e.retryable, user: e.user, wait: e.wait };
     const c = e && e.code, s = (e && e.server) || 'konektor';
+    if (c === 'too_large') return { code: 'too_large', msg: String(e.message || 'Permintaan terlalu besar untuk mesin AI yang tersedia.'), retryable: true, user: false, wait: 15000 };
     if (['usage_limit', 'quota_exhausted', 'quota_exceeded'].includes(c)) return { code: 'usage_limit', msg: String(e.message || 'Batas pemakaian AI tercapai.'), retryable: true, user: false, wait: e.retryMs || e.retryAfterMs };
     const map = {
       server_not_connected: [`${s} belum terhubung. Tambahkan di claude.ai → Settings → Connectors, lalu klik Lanjutkan.`, 0, 1],
@@ -1435,7 +1436,8 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
       let note = null;
       for (let a = 0; a < 2 && batch.length; a++) {
         let text; st.calls++;
-        text = await svc.ai.ask(prompt(batch, note), { tier }); // non-format errors propagate
+        try { text = await svc.ai.ask(prompt(batch, note), { tier }); } // non-format errors propagate
+        catch (e) { if (e && e.code === 'too_large' && batch.length > 1) { st.splits++; const h = Math.ceil(batch.length / 2); await one(batch.slice(0, h)); await one(batch.slice(h)); return false; } throw e; }
         let v; try { v = A.parseJSON(text); } catch (e) { if (!isAIformat(e)) throw e; st.invalid_json++; note = 'the answer was not valid JSON (' + String(e.message).slice(0, 120) + ')'; continue; }
         if (!Array.isArray(v)) { if (v && Array.isArray(v.items)) v = v.items; else { st.not_array++; note = 'the answer was not a JSON array'; continue; } }
         const ids = new Set(batch.map((b) => String(b.id))), count = new Map();
@@ -1689,7 +1691,10 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
       const todo = P.studies.filter((s) => !P[key][s.id]);
       for (const batch of chunk(todo, size)) { prog(P, doneB(), 2 * nb + 1, 'batch skrining');
         const items = (rev ? [...batch].reverse() : batch).map(item);
-        const ans = await askJSON(svc, prompt(items), 'default', (v) => (Array.isArray(v) ? null : 'not an array'));
+        // v9.7: a batch too big for the engine's per-minute token limit is split in halves (down to 1 record), never dropped
+        const askSplit = async (its) => { try { return await askJSON(svc, prompt(its), 'default', (v) => (Array.isArray(v) ? null : 'not an array')); }
+          catch (e) { if (e && e.code === 'too_large' && its.length > 1) { const h = Math.ceil(its.length / 2); log(P, `Batch skrining dipecah (${its.length} → ${h} + ${its.length - h}) agar muat di batas mesin AI.`); return [...await askSplit(its.slice(0, h)), ...await askSplit(its.slice(h))]; } throw e; } };
+        const ans = await askSplit(items);
         const by = new Map(ans.map((a) => [String(a.id), a]));
         for (const s of batch) P[key][s.id] = norm(by.get(s.id)) || { dec: 'unsure', code: 'OTHER', reason: 'no decision returned' };
         await svc.save(P); upd();
@@ -5205,14 +5210,26 @@ ${ex}`;
 
   // ---------------------------------------------------------------- calls
   const err = (code, msg, extra = {}) => Object.assign(new Error(msg), { code, ...extra });
+  /** v9.7: turns a provider's raw JSON error into one short readable sentence (no JSON on screen). */
+  function plainMsg(body) {
+    let m = String(body || ''); try { const j = JSON.parse(m); const e = j.error || j; m = (e && (e.message || e.detail || e.error)) || m;
+      const raw = e && e.metadata && e.metadata.raw; if (raw) { try { const r = JSON.parse(raw); m += ' — ' + (r.detail || r.message || r.error || ''); } catch (x) { m += ' — ' + raw; } } } catch (x) { /* not JSON */ }
+    m = String(typeof m === 'string' ? m : JSON.stringify(m));
+    if (/DEGRADED|Provider returned error|overloaded|unavailable|temporarily/i.test(m)) return 'server penyedia untuk model ini sedang gangguan';
+    if (/Invalid model|not found|does not exist|decommissioned/i.test(m)) return 'model ini tidak tersedia lagi';
+    return m.replace(/[{}"\\[\]]/g, ' ').replace(/https?:\/\/\S+/g, '').replace(/\s+/g, ' ').trim().slice(0, 140);
+  }
   async function httpErr(res, provider) {
-    const body = await res.text().catch(() => res.statusText); const b = body.slice(0, 220);
+    const body = await res.text().catch(() => res.statusText); const b = plainMsg(body);
+    // tokens-per-minute limit (Groq free: ~6–12K TPM). A request bigger than the whole limit can never pass: it must be split.
+    const tpm = body.match(/tokens per minute[^]*?Limit:?\s*(\d+)[^]*?Requested:?\s*(\d+)/i);
+    if (tpm && +tpm[2] > +tpm[1]) return err('too_large', `${provider}: satu permintaan (${tpm[2]} token) melebihi batas ${tpm[1]} token/menit; dipecah lebih kecil otomatis.`, { tokenLimit: +tpm[1] });
     if (res.status === 401 || res.status === 403 || /API key not valid|API_KEY_INVALID|invalid api key|invalid_api_key|Invalid API Key/i.test(body)) return err('bad_key', provider === 'Gemini' ? 'Kunci Gemini ditolak Google (tidak valid atau sudah dihapus). Buat kunci baru di aistudio.google.com/apikey, salin utuh tanpa spasi, tempel lagi, lalu Simpan.' : `${provider}: kunci API ditolak. Buat kunci baru di situs penyedia, salin utuh, tempel lagi, lalu Simpan.`);
     if (res.status === 402 || /insufficient_quota|credit|billing|exceeded your current quota|per ?day|daily|PerDay|limit: ?0\b|free_tier.*limit|not available on the free tier/i.test(body)) return err('quota_exhausted', `${provider}: model ini tidak punya kuota (gratis) atau kuota hariannya habis.`);
-    if (res.status === 429 || res.status === 529 || /overloaded|rate/i.test(body)) { const ra = Number((res.headers && res.headers.get && res.headers.get('retry-after')) || 0) || Number((body.match(/retry in ([\d.]+)s/i) || [])[1] || 0); return err('rate_limited', `${provider}: batas per menit tercapai; jeda sebentar.`, { retryMs: ra ? Math.min(ra * 1000, 300000) : 60000 }); }
+    if (res.status === 429 || res.status === 529 || /overloaded|rate/i.test(body)) { const mm = body.match(/(?:retry|try again) in ([\d.]+)\s*(ms|s|m)\b/i); const ra = Number((res.headers && res.headers.get && res.headers.get('retry-after')) || 0) || (mm ? (+mm[1]) * (mm[2] === 'ms' ? 0.001 : mm[2] === 'm' ? 60 : 1) : 0); return err('rate_limited', `${provider}: batas per menit tercapai; menunggu ${ra ? Math.ceil(ra) + ' detik' : 'sebentar'}.`, { retryMs: ra ? Math.min(Math.ceil(ra * 1000) + 500, 300000) : 30000 }); }
     if (res.status === 413 || /too large|context length|context_length|maximum context|reduce the length|tokens per minute|TPM|request_too_large/i.test(body)) return err('too_large', `${provider}: permintaan terlalu besar untuk model ini; dicoba model lain.`);
-    if (res.status === 404 || (res.status === 400 && /model/i.test(body))) return err('model_missing', `${provider}: model tidak tersedia (${b})`);
-    return err(res.status >= 500 ? 'server' : 'bad_request', `${provider} error ${res.status}: ${b}`);
+    if (res.status === 404 || (res.status === 400 && /model/i.test(body))) return err('model_missing', `${provider}: ${b}`);
+    return err(res.status >= 500 || /DEGRADED|Provider returned error/i.test(body) ? 'server' : 'bad_request', `${provider}: ${b} (kode ${res.status})`);
   }
   /* Free tiers allow only a few requests per minute. Calls to the same key are spaced out, every call has a time limit
      (a stalled connection on a tablet would otherwise hang the run forever), and Retry-After from the provider is honoured. */
@@ -5276,7 +5293,7 @@ ${ex}`;
   async function askAI(prompt, o = {}) {
     const cfg = getCfg(); const tier = o.tier || 'default'; const list = candidates(cfg);
     if (!list.length) throw new A.StepError('AI_NOT_CONFIGURED', insideClaude() ? 'Claude dimatikan di Pengaturan dan belum ada kunci AI lain.' : 'Belum ada kunci AI. Buka Pengaturan → isi minimal satu kunci (Gemini gratis disarankan) lalu Simpan.', { user: true });
-    let lastErr = null, weakOnly = false, strongSeen = false; const keyed = list.filter((it) => !it.keyless);
+    let lastErr = null, weakOnly = false, strongSeen = false, tooLarge = null; const keyed = list.filter((it) => !it.keyless);
     if (!keyed.length && tier === 'complex') throw new A.StepError('AI_NOT_CONFIGURED', 'Penulisan naskah butuh minimal satu kunci AI berkualitas (Gemini gratis disarankan). Skrining tetap bisa berjalan dengan mesin cadangan tanpa kunci. Buka Pengaturan → isi kunci → Simpan.', { user: true });
     for (let round = 0; round < 3; round++) {
       const now = Date.now(); const ready = [];
@@ -5295,8 +5312,10 @@ ${ex}`;
         catch (e) { let ee = e;
           if (e instanceof TypeError || /Failed to fetch|NetworkError|Load failed/i.test(String(e && e.message))) ee = err(insideClaude() && c.it.provider !== 'claude_artifact' ? 'network_blocked' : 'network', insideClaude() && c.it.provider !== 'claude_artifact' ? `${c.it.provider}: koneksi ke luar diblokir di dalam claude.ai (gunakan versi mandiri di Chrome).` : `${c.it.provider}: koneksi gagal.`);
           if (ee.code === 'model_missing') { try { await listModels(c.it, true); } catch (x) { /* ignore */ } }
+          if (ee.code === 'too_large') { tooLarge = ee; continue; } // the model is fine; this request is too big for it
           markDown({ ...c.it, _model: c.model }, ee); lastErr = ee; }
       }
+      if (tooLarge) throw tooLarge; // every engine that answered said "too big": the caller splits the work and asks again
       const next = Math.min(...[...health.values()].map((h) => h.until).filter((u) => u > Date.now()), Infinity);
       if (!Number.isFinite(next) || next - Date.now() > 90000) break;
       await _sleep(Math.max(1500, next - Date.now()));
@@ -6085,7 +6104,8 @@ ${ex}`;
     const at = P.resumeAt ? new Date(P.resumeAt).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) : null;
     return `<div class="notice warn" id="limitnote"><b>Dijeda aman: batas pemakaian sementara AI tercapai.</b> Semua pekerjaan yang sudah selesai tersimpan dan tidak akan diulang.
       <ul style="margin:8px 0 10px;padding-left:20px"><li>${at ? `Studio mencoba melanjutkan sendiri sekitar pukul <b>${esc(at)}</b> selama halaman ini terbuka.` : 'Buka halaman ini; studio akan mencoba melanjutkan sendiri secara berkala.'}</li>
-      <li>Tips anti-jeda: tambahkan 2–3 API Key di menu <b>Pengaturan</b> (mis. Gemini + Groq + OpenAI) agar studio pindah otomatis tanpa berhenti.</li></ul>
+      ${P.blocker ? `<li>Penyebab: ${esc(String(P.blocker).replace(/[{}"\\]/g, ' ').slice(0, 260))}</li>` : ''}
+      <li>Paling ampuh agar tidak berhenti: tambahkan kunci gratis <b>Mistral</b> (kuota sangat besar) dan <b>Gemini</b> di menu <b>Pengaturan</b>. Groq gratis cepat tetapi jatah hariannya kecil.</li></ul>
       <div class="row"><button class="btn" data-act="resume">Coba lanjutkan sekarang</button><button class="btn alt" data-dl="proj"><b>Unduh file proyek</b> <small>(.ars.json)</small></button></div></div>`;
   }
   function controls(P) {
