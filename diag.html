@@ -1,12 +1,5 @@
 <!DOCTYPE html><html><body><pre id=o>running…</pre><script>
-const o=document.getElementById('o'),out=[];const log=s=>{out.push(s);o.textContent=out.join('\n\n');};
-const sleep=ms=>new Promise(r=>setTimeout(r,ms));
-async function t(name,url,body){const ac=new AbortController();const t0=Date.now();try{const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:ac.signal});const tx=await r.text();log(name+' -> '+r.status+' ('+(Date.now()-t0)+'ms): '+tx.slice(0,220).replace(/\s+/g,' '));}catch(e){log(name+' -> ERR '+e.message);}await sleep(16000);}
-const m=[{role:'user',content:'Return ONLY this JSON: [{"id":"1","dec":"include"}]'}];
-(async()=>{
-await t('A chat openai','https://text.pollinations.ai/openai/chat/completions',{model:'openai',messages:m});
-await t('B chat openai-fast','https://text.pollinations.ai/openai/chat/completions',{model:'openai-fast',messages:m});
-await t('C root POST openai','https://text.pollinations.ai/',{model:'openai',messages:m});
-await t('D chat no model','https://text.pollinations.ai/openai/chat/completions',{messages:m});
-log('DONE');})();
+const o=document.getElementById('o'),out=[];const log=s=>{out.push(s);o.textContent=out.join('\n');};
+const E={cerebras:'https://api.cerebras.ai/v1/chat/completions',mistral:'https://api.mistral.ai/v1/chat/completions',github:'https://models.github.ai/inference/chat/completions',sambanova:'https://api.sambanova.ai/v1/chat/completions',nvidia:'https://integrate.api.nvidia.com/v1/chat/completions',cohere:'https://api.cohere.com/compatibility/v1/chat/completions',groq:'https://api.groq.com/openai/v1/chat/completions',openrouter:'https://openrouter.ai/api/v1/chat/completions',deepseek:'https://api.deepseek.com/chat/completions',together:'https://api.together.xyz/v1/chat/completions',huggingface:'https://router.huggingface.co/v1/chat/completions',chutes:'https://llm.chutes.ai/v1/chat/completions'};
+(async()=>{for(const [k,u] of Object.entries(E)){try{const r=await fetch(u,{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer invalid-test'},body:JSON.stringify({model:'x',messages:[{role:'user',content:'hi'}]})});log(k+': CORS OK (HTTP '+r.status+')');}catch(e){log(k+': BLOCKED ('+e.message+')');}}log('DONE');})();
 </script></body></html>
