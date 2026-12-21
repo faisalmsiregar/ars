@@ -150,7 +150,7 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
 </head>
 <body>
 <header class="top"><div class="wrap">
-  <a class="brand" href="#home">Autonomous Research <span>Studio</span><small>v9.5.2</small></a>
+  <a class="brand" href="#home">Autonomous Research <span>Studio</span><small>v9.5.3</small></a>
   <nav aria-label="Navigasi utama">
     <a href="#home" data-nav="home">Beranda</a>
     <a href="#articles" data-nav="articles">Artikel Saya</a>
@@ -5572,7 +5572,8 @@ ${ex}`;
     }
   };
 
-  A.providers = { PRESETS, KEYLESS, getCfg, saveCfg, askAI, getLastActive: () => lastActiveProvider, status, testKey, grade, pickModel, usage, insideClaude, oa, pm, crossref, epmc, eric };
+  function resetHealth() { for (const [k, v] of [...health]) if (v.code !== 'bad_key') health.delete(k); persistHealth(); }
+  A.providers = { PRESETS, KEYLESS, resetHealth, getCfg, saveCfg, askAI, getLastActive: () => lastActiveProvider, status, testKey, grade, pickModel, usage, insideClaude, oa, pm, crossref, epmc, eric };
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 
 </script>
@@ -6745,8 +6746,9 @@ ${ex}`;
         if (k === 'cr') { const r = await A.providers.crossref.search({ query: 'physical education', limit: 1 }); note = `${r.total_results} artikel untuk uji`; }
         if (k === 'epmc') { const r = await A.providers.epmc.search({ query: 'physical education', limit: 1 }); note = `${r.total_results} artikel untuk uji`; }
         if (k === 'eric') { const r = await A.providers.eric.search({ query: 'physical education', limit: 1 }); note = `${r.total_results} artikel pendidikan untuk uji`; }
-        if (k === 'ai') { try { const t = await svc.ai.ask('Reply with the single word OK.', { tier: 'quick' }); note = `menjawab lewat ${A.providers.getLastActive() || 'AI'}`; if (!/ok/i.test(t)) st = 'limited'; }
-          catch (ae) { cell.textContent = `Belum bisa: ${ae.message || ae}. Klik "Uji semua kunci" di atas untuk melihat kunci mana yang bermasalah.`; cell.className = 's-failed'; return; } }
+        if (k === 'ai') { if (A.providers.resetHealth) A.providers.resetHealth(); try { const t = await svc.ai.ask('Reply with the single word OK.', { tier: 'quick' }); note = `menjawab lewat ${A.providers.getLastActive() || 'AI'}`; if (!/ok/i.test(t)) st = 'limited'; }
+          catch (ae) { const det = A.providers.status().filter((x) => x.why).map((x) => `${x.name.split(' (')[0]}${x.keyless ? ' (tanpa kunci)' : ''}: ${x.why}`).join(' · ');
+            cell.textContent = `Belum bisa: ${ae.message || ae}${det ? ' — Rincian: ' + det : ''}`; cell.className = 's-failed'; return; } }
         if (k === 'db') { const c = await col(); if (!c) throw lifecycle('not_granted'); const body = { kind: 'health', t: Date.now() }; await c.doc('health').set(body); const b = await c.doc('health').get(); if (!b.exists || b.data().t !== body.t) { st = 'limited'; note = 'tulis berhasil, baca-ulang tidak cocok'; } else note = 'tulis dan baca-ulang terverifikasi'; }
         if (k === 'dl') { if (await cap('dl')) note = 'konektor Claude aktif'; else if (typeof Blob !== 'undefined' && typeof URL !== 'undefined') note = 'unduhan langsung browser aktif'; else st = 'unsupported'; }
         const L = { verified: 'Terhubung dan terverifikasi', limited: 'Terhubung tetapi terbatas', unsupported: 'Tidak didukung di tampilan ini' };
