@@ -1,0 +1,12 @@
+<!DOCTYPE html><html><body><pre id=o>running…</pre><script>
+const o=document.getElementById('o'),out=[];const log=s=>{out.push(s);o.textContent=out.join('\n\n');};
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+async function t(name,url,body){const ac=new AbortController();const t0=Date.now();try{const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:ac.signal});const tx=await r.text();log(name+' -> '+r.status+' ('+(Date.now()-t0)+'ms): '+tx.slice(0,220).replace(/\s+/g,' '));}catch(e){log(name+' -> ERR '+e.message);}await sleep(16000);}
+const m=[{role:'user',content:'Return ONLY this JSON: [{"id":"1","dec":"include"}]'}];
+(async()=>{
+await t('A chat openai','https://text.pollinations.ai/openai/chat/completions',{model:'openai',messages:m});
+await t('B chat openai-fast','https://text.pollinations.ai/openai/chat/completions',{model:'openai-fast',messages:m});
+await t('C root POST openai','https://text.pollinations.ai/',{model:'openai',messages:m});
+await t('D chat no model','https://text.pollinations.ai/openai/chat/completions',{messages:m});
+log('DONE');})();
+</script></body></html>
