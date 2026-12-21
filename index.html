@@ -150,7 +150,7 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
 </head>
 <body>
 <header class="top"><div class="wrap">
-  <a class="brand" href="#home">Autonomous Research <span>Studio</span><small>v9.5.3</small></a>
+  <a class="brand" href="#home">Autonomous Research <span>Studio</span><small>v9.6</small></a>
   <nav aria-label="Navigasi utama">
     <a href="#home" data-nav="home">Beranda</a>
     <a href="#articles" data-nav="articles">Artikel Saya</a>
@@ -5113,15 +5113,16 @@ ${ex}`;
     openrouter: { name: 'OpenRouter (banyak model, ada yang gratis)', guess: ['deepseek/deepseek-chat-v3-0324:free'], link: 'https://openrouter.ai/keys' },
     openai: { name: 'OpenAI / ChatGPT API (berbayar)', guess: ['gpt-4o-mini'], link: 'https://platform.openai.com/api-keys' },
     anthropic: { name: 'Anthropic Claude API (berbayar)', guess: ['claude-sonnet-4-5'], link: 'https://console.anthropic.com/settings/keys' },
+    mistral: { name: 'Mistral AI (gratis, paket Experiment)', guess: ['mistral-large-latest', 'mistral-medium-latest', 'mistral-small-latest'], link: 'https://console.mistral.ai/api-keys' },
+    cohere: { name: 'Cohere (gratis, kunci Trial)', guess: ['command-a-03-2025'], link: 'https://dashboard.cohere.com/api-keys' },
   };
-  const BASE = { groq: 'https://api.groq.com/openai/v1', openrouter: 'https://openrouter.ai/api/v1', openai: 'https://api.openai.com/v1', llm7: 'https://api.llm7.io/v1', pollinations: 'https://text.pollinations.ai/openai' };
+  const BASE = { groq: 'https://api.groq.com/openai/v1', openrouter: 'https://openrouter.ai/api/v1', openai: 'https://api.openai.com/v1', mistral: 'https://api.mistral.ai/v1', cohere: 'https://api.cohere.com/compatibility/v1', pollinations: 'https://text.pollinations.ai/openai' };
   /* v9.5 keyless safety net: public endpoints that need no API key. They are used ONLY for screening, coding and other
      short structured tasks (tiers quick/default) when every keyed engine is limited, never for writing the manuscript
      (tier complex), so article quality does not drop. Every decision they make still goes through the same JSON
      validation, dual screening and adjudication. They can be switched off in Pengaturan. */
   const KEYLESS = {
-    pollinations: { name: 'Pollinations (tanpa kunci)', guess: ['openai'], apiKey: '' },
-    llm7: { name: 'LLM7 (tanpa kunci)', guess: ['default'], apiKey: 'unused' },
+    pollinations: { name: 'Pollinations (tanpa kunci)', guess: ['openai-fast'], apiKey: '' }, // Dec 2026: anonymous tier = 1 reply / 45 s per network
   };
   const pname = (p) => ((PRESETS[p] || KEYLESS[p] || { name: 'Claude (akun claude.ai)' }).name);
   const insideClaude = () => !!(G.claude && G.claude.use);
@@ -5150,6 +5151,8 @@ ${ex}`;
   function grade(provider, id) {
     const s = String(id || '').toLowerCase();
     if (provider === 'claude_artifact') return 'A';
+    if (provider === 'mistral' || /mistral/.test(s)) { if (/embed|moderation|ocr|codestral-embed/.test(s)) return null; if (/large|medium|magistral-medium/.test(s)) return 'A'; if (/small|saba|ministral-8b|magistral-small/.test(s)) return 'B'; if (/ministral|tiny|nemo/.test(s)) return 'C'; }
+    if (provider === 'cohere' || /command/.test(s)) { if (/embed|rerank|vision|light/.test(s)) return /light/.test(s) ? 'C' : null; if (/command-a|command-r-plus/.test(s)) return 'A'; if (/command-r/.test(s)) return 'B'; return 'C'; }
     if (KEYLESS[provider]) return /embed|tts|audio|image|vision-only|whisper|guard|moderation/.test(s) ? null : 'B';
     if (/embed|tts|audio|image|imagen|veo|vision-only|whisper|guard|moderation|realtime|transcribe|search-preview|computer-use|robotics/.test(s)) return null;
     if (provider === 'gemini' || /google\/gemini/.test(s)) { if (/gemma/.test(s)) return 'C'; if (/flash-lite|nano/.test(s)) return 'C'; if (/pro/.test(s)) return 'A'; if (/flash/.test(s)) return 'B'; return 'C'; }
@@ -5177,7 +5180,8 @@ ${ex}`;
         if (r.ok) ids = ((await r.json()).models || []).filter((m) => (m.supportedGenerationMethods || []).includes('generateContent')).map((m) => String(m.name).replace(/^models\//, '')); else { const e2 = await httpErr(r, 'Gemini'); listErr.set(keyOf(it), e2.message); if (e2.code === 'bad_key') health.set(keyOf(it), { until: Infinity, why: e2.message, code: 'bad_key' }); } }
       else if (it.provider === 'anthropic') { const r = await fetch('https://api.anthropic.com/v1/models?limit=100', { headers: { 'x-api-key': it.apiKey, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' } }); if (r.ok) ids = ((await r.json()).data || []).map((m) => m.id); }
       else if (it.provider === 'pollinations') { ids = []; }
-      else { const r = await fetch(`${BASE[it.provider]}/models`, { headers: it.provider === 'openrouter' || it.provider === 'llm7' ? {} : { Authorization: `Bearer ${it.apiKey}` } }); if (r.ok) { const d = await r.json(); ids = (d.data || d.models || (Array.isArray(d) ? d : [])).map((m) => (typeof m === 'string' ? m : m.id)).filter(Boolean); } else listErr.set(keyOf(it), `daftar model tidak terbaca (HTTP ${r.status})`); }
+      else if (it.provider === 'cohere') { const r = await fetch('https://api.cohere.com/v1/models?endpoint=chat&page_size=100', { headers: { Authorization: `Bearer ${it.apiKey}` } }); if (r.ok) ids = ((await r.json()).models || []).map((m) => m.name).filter(Boolean); else { const e2 = await httpErr(r, 'cohere'); listErr.set(keyOf(it), e2.message); if (e2.code === 'bad_key') health.set(keyOf(it), { until: Infinity, why: e2.message, code: 'bad_key' }); } }
+      else { const r = await fetch(`${BASE[it.provider]}/models`, { headers: it.provider === 'openrouter' ? {} : { Authorization: `Bearer ${it.apiKey}` } }); if (r.ok) { const d = await r.json(); ids = (d.data || d.models || (Array.isArray(d) ? d : [])).map((m) => (typeof m === 'string' ? m : m.id)).filter(Boolean); } else listErr.set(keyOf(it), `daftar model tidak terbaca (HTTP ${r.status})`); }
     } catch (e) { ids = []; listErr.set(keyOf(it), 'daftar model tidak terbaca (koneksi gagal)'); }
     if (ids.length) listErr.delete(keyOf(it));
     if (ids.length) { cache[ck] = { t: Date.now(), ids }; try { localStorage.setItem(MODELS_KEY, JSON.stringify(cache)); } catch (e) { /* ignore */ } }
@@ -5190,7 +5194,6 @@ ${ex}`;
     if (own && (!all.length || all.includes(own)) && !isDown(it, own)) { const one = { model: own, grade: grade(it.provider, own) || 'C' }; if (!opts || !opts.all) return one;
       const rest = await pickModel({ ...it, model: '' }, tier, opts); return [one, ...rest.filter((x) => x.model !== own)]; }
     let pool = ids.length ? ids : (PRESETS[it.provider] || KEYLESS[it.provider] || {}).guess || [];
-    if (it.provider === 'llm7' && ids.length) pool = ids.slice(0, 3);
     if (it.provider === 'openrouter' && it.freeOnly !== false) { const free = pool.filter((id) => /:free$/.test(id)); if (free.length) pool = free; }
     if (it.provider === 'gemini') pool = pool.filter((id) => !/preview-0[0-9]-|exp-0|tuning|thinking-exp/.test(id) || pool.length < 3);
     const want = tier === 'complex' ? ['A', 'B', 'C'] : tier === 'quick' ? ['B', 'C', 'A'] : ['B', 'A', 'C'];
@@ -5213,7 +5216,7 @@ ${ex}`;
   }
   /* Free tiers allow only a few requests per minute. Calls to the same key are spaced out, every call has a time limit
      (a stalled connection on a tablet would otherwise hang the run forever), and Retry-After from the provider is honoured. */
-  const GAP = { gemini: 4500, groq: 2200, openrouter: 3500, openai: 300, anthropic: 300, llm7: 2500, pollinations: 16000 }; const lastCall = new Map();
+  const GAP = { gemini: 4500, groq: 2200, openrouter: 3500, openai: 300, anthropic: 300, mistral: 1300, cohere: 6500, pollinations: 46000 }; const lastCall = new Map();
   async function pace(it) { const k = keyOf(it), wait = (lastCall.get(k) || 0) + (GAP[it.provider] || 0) - Date.now(); if (wait > 0) await new Promise((r) => setTimeout(r, wait)); lastCall.set(k, Date.now()); }
   async function aiFetch(url, init, o) { const ac = new AbortController(), ms = (o && o.timeoutMs) || (o && o.tier === 'complex' ? 240000 : 120000), t = setTimeout(() => ac.abort(), ms);
     try { return await fetch(url, { ...init, signal: ac.signal }); }
@@ -5257,7 +5260,7 @@ ${ex}`;
     const list = [];
     if (cfg.useClaude !== false && insideClaude()) list.push({ provider: 'claude_artifact', apiKey: 'claude', model: 'claude' });
     for (const it of cfg.pool || []) if (it && it.provider && String(it.apiKey || '').trim()) list.push({ ...it, apiKey: String(it.apiKey).replace(/\s+/g, '') });
-    if (cfg.keyless !== false) for (const [p, v] of Object.entries(KEYLESS)) list.push({ provider: p, apiKey: v.apiKey || 'keyless', model: '', keyless: true });
+    if (cfg.keyless === true) for (const [p, v] of Object.entries(KEYLESS)) list.push({ provider: p, apiKey: v.apiKey || 'keyless', model: '', keyless: true });
     return list;
   }
   const HKEY = 'ars_health_v9';
@@ -6679,10 +6682,10 @@ ${ex}`;
       <form class="card" id="aicfg" style="margin-bottom:18px">
         <h2 style="font-size:20px;margin-top:0">1. Multi-AI Auto-Failover Pool</h2>
         ${pool.slice(0, 8).map(slotHTML).join('')}
-        <p style="font-size:12.5px;color:var(--mute);margin:2px 0 10px">Tips kuota gratis: setiap kunci Gemini dari <b>project Google berbeda</b> punya kuota sendiri. Isi beberapa slot dengan Gemini (project berbeda) + Groq + OpenRouter agar hampir tidak pernah berhenti.</p>
-        <label style="display:flex;gap:8px;align-items:center;font-size:14px;margin:6px 0;cursor:pointer"><input type="checkbox" id="use-keyless" ${cfg.keyless !== false ? 'checked' : ''}> <span><b>Jaring pengaman tanpa kunci</b> (LLM7, Pollinations): dipakai hanya untuk skrining/pengodean saat semua kunci dibatasi — tidak pernah untuk menulis naskah, jadi mutu artikel tetap. Judul &amp; abstrak artikel terbit dikirim ke layanan publik ini.</span></label>
+        <p style="font-size:12.5px;color:var(--mute);margin:2px 0 10px">Tips kuota gratis: setiap kunci Gemini dari <b>project Google berbeda</b> punya kuota sendiri. Kombinasi gratis terbaik untuk MatePad: <b>Gemini</b> (2–3 kunci dari project berbeda) + <b>Mistral</b> (paket Experiment, model besar untuk menulis) + <b>Groq</b> (cepat untuk skrining) + <b>Cohere</b> (Trial). Semuanya gratis dan sudah teruji bisa dipanggil langsung dari Chrome.</p>
+        <label style="display:flex;gap:8px;align-items:center;font-size:14px;margin:6px 0;cursor:pointer"><input type="checkbox" id="use-keyless" ${cfg.keyless === true ? 'checked' : ''}> <span><b>Cadangan darurat tanpa kunci</b> (Pollinations; mati secara bawaan): hanya 1 jawaban per 45 detik, sangat lambat — dipakai hanya untuk skrining saat semua kunci habis, tidak pernah untuk menulis naskah. Lebih baik tambah kunci gratis Mistral/Groq/Cohere.</span></label>
         <label style="display:flex;gap:8px;align-items:center;font-size:14px;margin:10px 0 6px;cursor:pointer"><input type="checkbox" id="smart-route" ${cfg.smartRouting !== false ? 'checked' : ''}> <b>Smart Routing Otomatis:</b> pilih model terkuat (mis. GPT-4o / Gemini Pro / Claude) untuk penulisan naskah, dan model tercepat (Groq / Gemini Flash) untuk skrining.</label>
-        <p style="font-size:12.5px;color:var(--mute);margin:4px 0 12px">Ambil API Key: <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google Gemini (Gratis)</a> · <a href="https://console.groq.com/keys" target="_blank" rel="noopener">Groq (Gratis)</a> · <a href="https://platform.openai.com/api-keys" target="_blank" rel="noopener">OpenAI / ChatGPT API</a> · <a href="https://openrouter.ai/keys" target="_blank" rel="noopener">OpenRouter</a>. <i>Catatan: langganan ChatGPT Plus di web terpisah dari saldo OpenAI API (platform.openai.com).</i></p>
+        <p style="font-size:12.5px;color:var(--mute);margin:4px 0 12px">Ambil API Key: <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google Gemini (Gratis)</a> · <a href="https://console.groq.com/keys" target="_blank" rel="noopener">Groq (Gratis)</a> · <a href="https://platform.openai.com/api-keys" target="_blank" rel="noopener">OpenAI / ChatGPT API</a> · <a href="https://openrouter.ai/keys" target="_blank" rel="noopener">OpenRouter</a> · <a href="https://console.mistral.ai/api-keys" target="_blank" rel="noopener">Mistral (Gratis)</a> · <a href="https://dashboard.cohere.com/api-keys" target="_blank" rel="noopener">Cohere (Gratis)</a>. <i>Catatan: langganan ChatGPT Plus di web terpisah dari saldo OpenAI API (platform.openai.com).</i></p>
         <label style="display:flex;gap:8px;align-items:center;font-size:14px;margin:6px 0;cursor:pointer"><input type="checkbox" id="use-claude" ${cfg.useClaude !== false ? 'checked' : ''}> Pakai Claude dari akun claude.ai lebih dulu bila web dibuka di dalam Claude (di Chrome mandiri diabaikan)</label>
         <div style="margin:8px 0 12px"><label class="f" for="api-email" style="font-size:13.5px">Email untuk layanan data ilmiah (opsional)</label><input type="text" id="api-email" inputmode="email" value="${esc(cfg.email || '')}" placeholder="nama@kampus.ac.id — membuat OpenAlex/Crossref lebih stabil"></div>
         <div class="row"><button class="btn" type="submit">Simpan Pool AI</button><button class="btn alt" type="button" id="ai-check">Uji semua kunci</button><span id="ai-saved" class="lede" style="margin:0;font-size:14px"></span></div>
@@ -6707,7 +6710,7 @@ ${ex}`;
         model: newPool[0] ? newPool[0].model : '',
         smartRouting: $('#smart-route').checked,
         useClaude: $('#use-claude') ? $('#use-claude').checked : true,
-        keyless: $('#use-keyless') ? $('#use-keyless').checked : true,
+        keyless: $('#use-keyless') ? $('#use-keyless').checked : false,
         email: ($('#api-email') ? $('#api-email').value.trim() : ''),
         pool: newPool
       });
