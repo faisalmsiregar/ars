@@ -1,7 +1,7 @@
 /* ARS service worker: keeps the app itself available offline and loads it instantly.
    Only the app's own files are cached. Requests to AI services and scientific databases always go to the network
    (never cached), so results are always current and API keys never end up in a cache. */
-const VERSION = 'ars-v9.5'; // bump on every release: the open app detects it and reloads itself safely
+const VERSION = 'ars-v9.5.1'; // bump on every release: the open app detects it and reloads itself safely
 const SHELL = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png', './icon-maskable-512.png', './apple-touch-icon.png'];
 self.addEventListener('message', (e) => { if (e.data === 'skip') self.skipWaiting(); });
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting())); });

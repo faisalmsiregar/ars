@@ -150,7 +150,7 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
 </head>
 <body>
 <header class="top"><div class="wrap">
-  <a class="brand" href="#home">Autonomous Research <span>Studio</span><small>v9.5</small></a>
+  <a class="brand" href="#home">Autonomous Research <span>Studio</span><small>v9.5.1</small></a>
   <nav aria-label="Navigasi utama">
     <a href="#home" data-nav="home">Beranda</a>
     <a href="#articles" data-nav="articles">Artikel Saya</a>
@@ -5917,7 +5917,7 @@ ${ex}`;
         </details>
         <div class="notice" style="margin-top:14px;padding:12px 14px">
           <label class="f" for="bp" style="font-size:14px">Model artikel (pola ATM dari artikel kelas dunia)</label>
-          <select id="bp"><option value="">Otomatis — dipilih dari metode &amp; topik</option>${Object.entries(A.BLUEPRINTS || {}).map(([k, b]) => `<option value="${k}">${esc(b.label)} — ${esc(b.short)}</option>`).join('')}<option value="custom">Dari PDF artikel acuan saya…</option><option value="none">Tanpa pola khusus</option></select>
+          <select id="bp"><option value="">Otomatis — ATM dari artikel internasional terbit (disarankan)</option>${Object.entries(A.BLUEPRINTS || {}).map(([k, b]) => `<option value="${k}">${esc(b.label)} — ${esc(b.short)}</option>`).join('')}<option value="custom">Dari PDF artikel acuan saya…</option><option value="none">Tanpa pola khusus</option></select>
           <div id="bp-pdf" hidden style="margin-top:8px"><input type="file" id="bpfile" accept="application/pdf"><p style="font-size:12.5px;color:var(--mute);margin:6px 0 0">Studio mempelajari <b>struktur</b> artikel acuan (urutan bagian, langkah argumen, tabel/gambar). Kalimatnya tidak disalin.</p><p id="bp-msg" style="font-size:13px;margin:6px 0 0"></p></div>
           <p id="bp-info" style="font-size:12.5px;color:var(--mute);margin:6px 0 0"></p>
           <label class="f" for="voice" style="font-size:14px;margin-top:10px">Sudut pandang &amp; pengalaman Anda <small style="font-weight:400;color:var(--mute)">(opsional — membuat Pembahasan dan Implikasi berisi pemikiran Anda sendiri)</small></label>
@@ -5953,7 +5953,7 @@ ${ex}`;
         out.innerHTML = `<div class="notice" style="margin-top:8px;font-size:14px"><b>Rekomendasi: ${esc(lab(r.recommended))}</b> (sudah dipilih; ubah bila tidak setuju). ${esc(r.why)}<br><b>Data yang dibutuhkan:</b> ${esc(r.data_needed)} <b>Risiko:</b> ${esc(r.risks)} <b>Kelayakan:</b> ${esc(r.feasibility)}
           <ul style="margin:6px 0 0">${(r.alternatives || []).filter((x) => A.METHODS[x.method]).map((x) => `<li>${esc(lab(x.method))}: ${esc(x.why_not)}</li>`).join('')}</ul><small style="color:var(--mute)">Kebaruan belum diperiksa; pemeriksaan review terdahulu dilakukan saat protokol disusun.</small></div>`; }
       catch (e) { out.innerHTML = `<p class="s-failed" style="font-size:14px">Rekomendasi tidak tersedia: ${esc((e && e.message) || e)}. Anda tetap dapat memilih metode sendiri.</p>`; } });
-    const bpInfo = () => { const k = $('#bp').value, b = (A.BLUEPRINTS || {})[k]; $('#bp-pdf').hidden = k !== 'custom'; $('#bp-info').textContent = b ? `Acuan: ${b.exemplar}. Abstrak: ${b.abstract}` : k === 'custom' ? '' : 'Bila topik tentang faktor risiko/cedera dipakai pola McKenzie 2023; teknologi/alat ukur → Mooney 2016; selain itu → Nicol 2022 (untuk SLR/scoping/meta).'; };
+    const bpInfo = () => { const k = $('#bp').value, b = (A.BLUEPRINTS || {})[k]; $('#bp-pdf').hidden = k !== 'custom'; $('#bp-info').textContent = b ? `Acuan: ${b.exemplar}. Abstrak: ${b.abstract}` : k === 'custom' ? '' : 'Otomatis: sebelum menulis, studio mengamati artikel internasional terbit paling banyak disitasi dengan metode & topik serupa (OpenAlex, struktur full-text dari Europe PMC), lalu meniru strukturnya saja — bukan kalimat atau temuannya. Bila acuan sejenis kurang, dipakai pola bawaan McKenzie 2023 / Mooney 2016 / Nicol 2022.'; };
     $('#bp').addEventListener('change', bpInfo); bpInfo();
     $('#bpfile').addEventListener('change', async (e) => { const f = e.target.files[0]; S.bpCustom = null; if (!f) return; const msg = $('#bp-msg'); msg.className = ''; msg.textContent = 'Membaca dan mempelajari struktur artikel acuan…';
       try { const bp = await A.blueprintFromPdf(f, svc); S.bpCustom = bp; msg.className = 's-done'; msg.textContent = `Siap: ${bp.outline.length} judul bagian terdeteksi${bp.source === 'ai+outline' ? ' dan langkah argumen tiap bagian dipetakan' : ' (AI tidak tersedia; dipakai urutan judul saja)'}.`; }
