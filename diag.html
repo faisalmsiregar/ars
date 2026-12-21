@@ -1,0 +1,15 @@
+<!DOCTYPE html><html><body><pre id=o>running…</pre><script>
+const o=document.getElementById('o'), out=[];const log=(s)=>{out.push(s);o.textContent=out.join('\n');};
+async function t(name,url,init){const t0=Date.now();try{const r=await fetch(url,init);const tx=await r.text();log(name+' -> HTTP '+r.status+' ('+(Date.now()-t0)+'ms): '+tx.slice(0,300).replace(/\s+/g,' '));}catch(e){log(name+' -> ERROR '+e.message);}}
+(async()=>{
+const body=(m)=>JSON.stringify({model:m,messages:[{role:'user',content:'Reply with OK.'}]});
+await t('llm7 models','https://api.llm7.io/v1/models');
+await t('llm7 chat gpt-4o-mini','https://api.llm7.io/v1/chat/completions',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer unused'},body:body('gpt-4o-mini')});
+await t('llm7 chat default','https://api.llm7.io/v1/chat/completions',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer unused'},body:body('default')});
+await t('poll openai/chat','https://text.pollinations.ai/openai/chat/completions',{method:'POST',headers:{'Content-Type':'application/json'},body:body('openai')});
+await t('poll openai','https://text.pollinations.ai/openai',{method:'POST',headers:{'Content-Type':'application/json'},body:body('openai')});
+await t('poll GET','https://text.pollinations.ai/Reply%20with%20OK');
+await t('poll models','https://text.pollinations.ai/models');
+await t('gen.poll v1 chat','https://gen.pollinations.ai/v1/chat/completions',{method:'POST',headers:{'Content-Type':'application/json'},body:body('openai')});
+log('DONE');})();
+</script></body></html>
