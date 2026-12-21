@@ -150,7 +150,7 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
 </head>
 <body>
 <header class="top"><div class="wrap">
-  <a class="brand" href="#home">Autonomous Research <span>Studio</span><small>v9.7</small></a>
+  <a class="brand" href="#home">Autonomous Research <span>Studio</span><small>v9.8</small></a>
   <nav aria-label="Navigasi utama">
     <a href="#home" data-nav="home">Beranda</a>
     <a href="#articles" data-nav="articles">Artikel Saya</a>
@@ -5594,8 +5594,20 @@ ${ex}`;
     }
   };
 
+  /** v9.8: recognises which service a pasted key belongs to, from the key's own format. */
+  function detectKey(k) {
+    k = String(k || '').trim().replace(/^["'`]+|["'`,;]+$/g, '');
+    if (/^AIza[0-9A-Za-z_\-]{30,45}$/.test(k)) return 'gemini';
+    if (/^gsk_[0-9A-Za-z]{30,}$/.test(k)) return 'groq';
+    if (/^sk-or-(v\d+-)?[0-9A-Za-z]{30,}$/.test(k)) return 'openrouter';
+    if (/^sk-ant-[0-9A-Za-z_\-]{20,}$/.test(k)) return 'anthropic';
+    if (/^sk-(proj-|svcacct-)?[0-9A-Za-z_\-]{20,}$/.test(k)) return 'openai';
+    if (/^[0-9A-Za-z]{32}$/.test(k)) return 'mistral';
+    if (/^[0-9A-Za-z]{40}$/.test(k)) return 'cohere';
+    return null;
+  }
   function resetHealth() { for (const [k, v] of [...health]) if (v.code !== 'bad_key') health.delete(k); persistHealth(); }
-  A.providers = { PRESETS, KEYLESS, resetHealth, getCfg, saveCfg, askAI, getLastActive: () => lastActiveProvider, status, testKey, grade, pickModel, usage, insideClaude, oa, pm, crossref, epmc, eric };
+  A.providers = { PRESETS, KEYLESS, resetHealth, detectKey, getCfg, saveCfg, askAI, getLastActive: () => lastActiveProvider, status, testKey, grade, pickModel, usage, insideClaude, oa, pm, crossref, epmc, eric };
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 
 </script>
@@ -5927,6 +5939,7 @@ ${ex}`;
       <h1>Rigorous Research. Real Impact.</h1>
       <p class="lede">Every rigorous inquiry moves knowledge forward—no matter how small the step. Synthesize verified literature across five global databases into publication-ready manuscripts.</p>
       <p style="font-size:12.5px;color:var(--mute);margin:-14px 0 20px;letter-spacing:.01em">Built by Faisal Mandala Siregar, S.Pd., M.Pd., AIFO-P</p>
+      ${!(A.providers.getCfg().pool || []).some((x) => x && x.apiKey) && !A.providers.insideClaude() ? `<div class="notice warn" style="margin-bottom:16px"><b>Belum ada kunci AI di alamat ini.</b> Studio butuh minimal satu kunci gratis untuk bekerja. <a class="btn sm" href="#settings" style="margin-left:8px">Isi kunci (2 menit)</a></div>` : ''}
       <form class="card" id="newp" autocomplete="off">
         <label class="f" for="topic">Ide / Topik Awal <small style="font-weight:400;color:var(--mute)">(tulis bebas dengan bahasa Anda sendiri — bukan judul final)</small></label>
         <textarea id="topic" rows="2" required minlength="10" placeholder="Contoh: saya mau teliti latihan fisik darat buat perenang muda supaya sprint makin kencang dan bahu tidak cedera"></textarea>
@@ -6701,6 +6714,14 @@ ${ex}`;
     app.innerHTML = `<section class="band hero"><div class="wrap"><h1>Pengaturan &amp; Smart Multi-AI Pool</h1><p class="lede">Isi 2–4 API Key (Gratis maupun Pro seperti OpenAI/ChatGPT, Gemini, Groq, OpenRouter, Claude). Jika satu provider terkena limit atau kendala, studio <b>otomatis berpindah</b> ke provider lain yang paling sesuai tanpa perlu Anda otak-atik manual.</p>
       <form class="card" id="aicfg" style="margin-bottom:18px">
         <h2 style="font-size:20px;margin-top:0">1. Multi-AI Auto-Failover Pool</h2>
+        <div id="quickkeys" style="padding:14px;border:2px dashed var(--line);border-radius:12px;margin-bottom:14px;background:#fff">
+          <b style="font-size:16px">Cara tercepat: tempel semua kunci di sini sekaligus</b>
+          <p style="font-size:13px;color:var(--mute);margin:4px 0 8px">Tempel satu atau beberapa kunci (boleh dicampur, dipisah baris/spasi). Studio mengenali sendiri kunci Gemini, Groq, OpenRouter, Mistral, Cohere, OpenAI dan Claude, mengisi slot, menyimpan, lalu langsung menguji. Kunci hanya tersimpan di browser tablet ini.</p>
+          <textarea id="qk-text" rows="3" style="width:100%;font-family:monospace;font-size:13px" placeholder="AIza...   gsk_...   sk-or-v1-...   (kunci Mistral / Cohere juga bisa)"></textarea>
+          <div class="row" style="margin-top:8px;gap:8px;flex-wrap:wrap"><button class="btn" type="button" id="qk-go">Kenali, isi &amp; uji otomatis</button>
+            <button class="btn alt" type="button" id="qk-bak">Unduh cadangan kunci</button><label class="btn alt" style="cursor:pointer">Pulihkan dari cadangan<input type="file" id="qk-res" accept=".json,application/json" hidden></label></div>
+          <div id="qk-msg" style="font-size:14px;margin-top:8px"></div>
+        </div>
         ${pool.slice(0, 8).map(slotHTML).join('')}
         <p style="font-size:12.5px;color:var(--mute);margin:2px 0 10px">Tips kuota gratis: setiap kunci Gemini dari <b>project Google berbeda</b> punya kuota sendiri. Kombinasi gratis terbaik untuk MatePad: <b>Gemini</b> (2–3 kunci dari project berbeda) + <b>Mistral</b> (paket Experiment, model besar untuk menulis) + <b>Groq</b> (cepat untuk skrining) + <b>Cohere</b> (Trial). Semuanya gratis dan sudah teruji bisa dipanggil langsung dari Chrome.</p>
         <label style="display:flex;gap:8px;align-items:center;font-size:14px;margin:6px 0;cursor:pointer"><input type="checkbox" id="use-keyless" ${cfg.keyless === true ? 'checked' : ''}> <span><b>Cadangan darurat tanpa kunci</b> (Pollinations; mati secara bawaan): hanya 1 jawaban per 45 detik, sangat lambat — dipakai hanya untuk skrining saat semua kunci habis, tidak pernah untuk menulis naskah. Lebih baik tambah kunci gratis Mistral/Groq/Cohere.</span></label>
@@ -6737,6 +6758,26 @@ ${ex}`;
       $('#ai-saved').textContent = `Tersimpan! ${newPool.length} kunci AI aktif${$('#use-keyless') && $('#use-keyless').checked ? ' + jaring pengaman tanpa kunci' : ''}. Artikel yang dijeda dilanjutkan sekarang.`;
       if (A.resumeLimited) A.resumeLimited('kunci AI baru disimpan');
     });
+    // v9.8 quick keys
+    document.querySelectorAll('input[id^="p-key-"]').forEach((el) => { el.addEventListener('focus', () => { el.type = 'text'; }); el.addEventListener('blur', () => { el.type = 'password'; }); });
+    const mergeKeys = (pairs) => { const cfg0 = A.providers.getCfg(); const pool = (cfg0.pool || []).filter((x) => x && x.provider && x.apiKey);
+      let added = 0; for (const [provider, apiKey] of pairs) if (!pool.some((x) => x.apiKey === apiKey)) { pool.push({ provider, apiKey, model: '' }); added++; }
+      // order: strong writers first (Gemini, Mistral, Claude/OpenAI), then fast screeners
+      const ORD = { gemini: 1, mistral: 2, anthropic: 3, openai: 4, cohere: 5, groq: 6, openrouter: 7 }; pool.sort((a, b) => (ORD[a.provider] || 9) - (ORD[b.provider] || 9));
+      A.providers.saveCfg({ ...cfg0, provider: pool[0] ? pool[0].provider : 'gemini', apiKey: pool[0] ? pool[0].apiKey : '', model: '', pool: pool.slice(0, 8) }); return added; };
+    $('#qk-go').addEventListener('click', () => { const toks = String($('#qk-text').value || '').split(/[\s,;]+/).map((t) => t.trim().replace(/^["'`]+|["'`,;]+$/g, '')).filter((t) => t.length >= 20);
+      const found = [], unknown = []; for (const t of toks) { const pv = A.providers.detectKey(t); if (pv) found.push([pv, t]); else unknown.push(t.slice(0, 6) + '…'); }
+      if (!found.length) { $('#qk-msg').innerHTML = `<span class="s-failed">Tidak ada kunci yang dikenali.${unknown.length ? ' (tidak dikenal: ' + esc(unknown.join(', ')) + ')' : ''} Pastikan menyalin kunci utuh.</span>`; return; }
+      const n = mergeKeys(found); S.qkNote = `${n} kunci baru disimpan: ${found.map(([pv]) => (A.providers.PRESETS[pv] || {}).name.split(' (')[0]).join(', ')}${unknown.length ? ` · tidak dikenal: ${unknown.join(', ')}` : ''}. Menguji sekarang…`;
+      viewSettings(); setTimeout(() => { const b = $('#ai-check'); if (b) b.click(); if (A.resumeLimited) A.resumeLimited('kunci AI baru disimpan'); }, 300); });
+    if (S.qkNote) { $('#qk-msg').innerHTML = `<span class="s-done">${esc(S.qkNote)}</span>`; S.qkNote = null; }
+    $('#qk-bak').addEventListener('click', () => { const cfg0 = A.providers.getCfg(); const blob = new Blob([JSON.stringify({ ars_keys: 1, t: new Date().toISOString(), pool: cfg0.pool || [], email: cfg0.email || '' }, null, 1)], { type: 'application/json' });
+      const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'ARS-cadangan-kunci.json'; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
+      $('#qk-msg').innerHTML = '<span class="s-done">Cadangan kunci diunduh. Simpan di tempat aman (berisi kunci rahasia Anda).</span>'; });
+    $('#qk-res').addEventListener('change', async (ev) => { const f = ev.target.files[0]; if (!f) return; try { const d = JSON.parse(await f.text()); if (!d.ars_keys || !Array.isArray(d.pool)) throw new Error('bukan file cadangan kunci ARS');
+        const n = mergeKeys(d.pool.filter((x) => x && x.provider && x.apiKey).map((x) => [x.provider, x.apiKey])); if (d.email) A.providers.saveCfg({ ...A.providers.getCfg(), email: d.email });
+        S.qkNote = `${n} kunci dipulihkan dari cadangan. Menguji sekarang…`; viewSettings(); setTimeout(() => { const b = $('#ai-check'); if (b) b.click(); if (A.resumeLimited) A.resumeLimited('kunci AI dipulihkan'); }, 300); }
+      catch (e) { $('#qk-msg').innerHTML = `<span class="s-failed">Gagal memulihkan: ${esc(e.message || e)}</span>`; } });
     $('#ai-check').addEventListener('click', async () => { const box = $('#ai-status'); const cfg2 = A.providers.getCfg(); const rows2 = [];
       if (A.providers.insideClaude() && cfg2.useClaude !== false) rows2.push(['Claude (akun claude.ai)', 'tersedia di dalam Claude', 's-done']);
       if (!(cfg2.pool || []).length && !rows2.length) { box.innerHTML = '<p class="s-failed">Belum ada kunci tersimpan. Isi minimal satu kunci lalu klik Simpan.</p>'; return; }
