@@ -150,7 +150,7 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
 </head>
 <body>
 <header class="top"><div class="wrap">
-  <a class="brand" href="#home">Autonomous Research <span>Studio</span><small>v9.5.1</small></a>
+  <a class="brand" href="#home">Autonomous Research <span>Studio</span><small>v9.5.2</small></a>
   <nav aria-label="Navigasi utama">
     <a href="#home" data-nav="home">Beranda</a>
     <a href="#articles" data-nav="articles">Artikel Saya</a>
@@ -5120,8 +5120,8 @@ ${ex}`;
      (tier complex), so article quality does not drop. Every decision they make still goes through the same JSON
      validation, dual screening and adjudication. They can be switched off in Pengaturan. */
   const KEYLESS = {
-    llm7: { name: 'LLM7 (tanpa kunci)', guess: ['gpt-4o-mini', 'default'], apiKey: 'unused' },
     pollinations: { name: 'Pollinations (tanpa kunci)', guess: ['openai'], apiKey: '' },
+    llm7: { name: 'LLM7 (tanpa kunci)', guess: ['default'], apiKey: 'unused' },
   };
   const pname = (p) => ((PRESETS[p] || KEYLESS[p] || { name: 'Claude (akun claude.ai)' }).name);
   const insideClaude = () => !!(G.claude && G.claude.use);
@@ -5190,7 +5190,7 @@ ${ex}`;
     if (own && (!all.length || all.includes(own)) && !isDown(it, own)) { const one = { model: own, grade: grade(it.provider, own) || 'C' }; if (!opts || !opts.all) return one;
       const rest = await pickModel({ ...it, model: '' }, tier, opts); return [one, ...rest.filter((x) => x.model !== own)]; }
     let pool = ids.length ? ids : (PRESETS[it.provider] || KEYLESS[it.provider] || {}).guess || [];
-    if (it.provider === 'llm7' && ids.length) { const pref = ids.filter((id) => /gpt-4o-mini|gpt-4\.1-mini|gpt-5-mini|deepseek-v3|mistral-small|default/i.test(id)); pool = pref.length ? pref : ids.slice(0, 4); }
+    if (it.provider === 'llm7' && ids.length) pool = ids.slice(0, 3);
     if (it.provider === 'openrouter' && it.freeOnly !== false) { const free = pool.filter((id) => /:free$/.test(id)); if (free.length) pool = free; }
     if (it.provider === 'gemini') pool = pool.filter((id) => !/preview-0[0-9]-|exp-0|tuning|thinking-exp/.test(id) || pool.length < 3);
     const want = tier === 'complex' ? ['A', 'B', 'C'] : tier === 'quick' ? ['B', 'C', 'A'] : ['B', 'A', 'C'];
@@ -5238,7 +5238,7 @@ ${ex}`;
     }
     const headers = { 'Content-Type': 'application/json' }; if (it.provider !== 'pollinations') headers.Authorization = `Bearer ${it.apiKey}`;
     if (it.provider === 'pollinations') {
-      const body = JSON.stringify({ model: model || 'openai', messages: [{ role: 'user', content: prompt }], temperature, private: true, referrer: 'ars-studio' });
+      const body = JSON.stringify({ model: model || 'openai', messages: [{ role: 'user', content: prompt }] }); // reasoning models behind this endpoint reject temperature and extra fields
       let res = await aiFetch(`${BASE.pollinations}/chat/completions`, { method: 'POST', headers, body }, o);
       if (res.status === 404 || res.status === 405) res = await aiFetch(BASE.pollinations, { method: 'POST', headers, body }, o);
       if (!res.ok) throw await httpErr(res, 'pollinations');
