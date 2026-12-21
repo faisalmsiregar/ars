@@ -1,0 +1,25 @@
+{
+  "name": "Autonomous Research Studio",
+  "short_name": "ARS",
+  "description": "Studio riset otomatis: dari topik ke naskah review internasional.",
+  "id": "./",
+  "start_url": "./#home",
+  "scope": "./",
+  "display": "standalone",
+  "display_override": ["window-controls-overlay", "standalone"],
+  "orientation": "any",
+  "background_color": "#f3f9fb",
+  "theme_color": "#05698a",
+  "lang": "id",
+  "categories": ["education", "productivity"],
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Penelitian baru", "url": "./#home" },
+    { "name": "Artikel Saya", "url": "./#articles" },
+    { "name": "Pengaturan AI", "url": "./#settings" }
+  ]
+}
