@@ -150,7 +150,7 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
 </head>
 <body>
 <header class="top"><div class="wrap">
-  <a class="brand" href="#home">Autonomous Research <span>Studio</span><small>v9.8</small></a>
+  <a class="brand" href="#home">Autonomous Research <span>Studio</span><small>v10.0</small></a>
   <nav aria-label="Navigasi utama">
     <a href="#home" data-nav="home">Beranda</a>
     <a href="#articles" data-nav="articles">Artikel Saya</a>
@@ -388,6 +388,72 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
       tau2, Q, df, pQ: pchisqUpper(Q, df), I2, piLow: pi[0], piHigh: pi[1], weights: ww.map((x) => 100 * x / sww) };
   }
 
+
+  // ------------------------------------------------------------------ v10: frequentist network meta-analysis
+  /* Benchmarked on Wang et al. (2025, Front Physiol): network of interventions, random effects, league table of all
+     pairwise differences, SUCRA ranking. Contrast-based frequentist model (one two-arm contrast per study and outcome
+     group, so no multi-arm correlation arises), generalised DerSimonian–Laird τ², design-by-treatment Q decomposition
+     for inconsistency, SUCRA and P(best) from 4000 seeded draws of the multivariate-normal estimates. */
+  function matInv(M) { const n = M.length, A2 = M.map((r, i) => [...r, ...Array.from({ length: n }, (_, j) => (i === j ? 1 : 0))]);
+    for (let c = 0; c < n; c++) { let piv = c; for (let r = c + 1; r < n; r++) if (Math.abs(A2[r][c]) > Math.abs(A2[piv][c])) piv = r;
+      if (Math.abs(A2[piv][c]) < 1e-12) throw new Error('network is not estimable (singular design)'); [A2[c], A2[piv]] = [A2[piv], A2[c]];
+      const d = A2[c][c]; for (let j = 0; j < 2 * n; j++) A2[c][j] /= d;
+      for (let r = 0; r < n; r++) if (r !== c) { const f = A2[r][c]; if (f) for (let j = 0; j < 2 * n; j++) A2[r][j] -= f * A2[c][j]; } }
+    return A2.map((r) => r.slice(n)); }
+  function chol(M) { const n = M.length, L = M.map(() => new Array(n).fill(0));
+    for (let i = 0; i < n; i++) for (let j = 0; j <= i; j++) { let sum = M[i][j]; for (let k = 0; k < j; k++) sum -= L[i][k] * L[j][k]; L[i][j] = i === j ? Math.sqrt(Math.max(sum, 1e-14)) : sum / L[j][j]; }
+    return L; }
+  const CONTROL_RX = /control|usual|regular|no (training|intervention|exercise)|placebo|swim(ming)?[- ]only|conventional|standard (training|practice)|wait/i;
+  function nma(contrasts, { lowerBetter = false, sims = 4000, seed = 7, level = 0.95 } = {}) {
+    let C = contrasts.filter((c) => c.t1 && c.t2 && c.t1 !== c.t2 && Number.isFinite(c.yi) && c.vi > 0);
+    // largest connected component (by studies)
+    const par = new Map(), f = (x) => { while (par.get(x) !== x) x = par.get(x); return x; };
+    C.forEach((c) => { [c.t1, c.t2].forEach((t) => par.has(t) || par.set(t, t)); const a = f(c.t1), b = f(c.t2); if (a !== b) par.set(a, b); });
+    const compN = new Map(); C.forEach((c) => compN.set(f(c.t1), (compN.get(f(c.t1)) || 0) + 1)); const main = [...compN].sort((a, b) => b[1] - a[1])[0];
+    const dropped = main ? C.filter((c) => f(c.t1) !== main[0]).length : C.length; C = main ? C.filter((c) => f(c.t1) === main[0]) : [];
+    const T = [...new Set(C.flatMap((c) => [c.t1, c.t2]))]; if (T.length < 3) throw new Error(`a network needs at least 3 connected treatments (found ${T.length})`);
+    const armCount = new Map(); C.forEach((c) => [c.t1, c.t2].forEach((t) => armCount.set(t, (armCount.get(t) || 0) + 1)));
+    const ref = T.filter((t) => CONTROL_RX.test(t)).sort((a, b) => armCount.get(b) - armCount.get(a))[0] || [...T].sort((a, b) => armCount.get(b) - armCount.get(a))[0];
+    const others = T.filter((t) => t !== ref), p = others.length, n = C.length; if (n < p + 1) throw new Error(`too few studies (${n}) for ${T.length} treatments`);
+    const X = C.map((c) => others.map((t) => (t === c.t1 ? 1 : t === c.t2 ? -1 : 0))), y = C.map((c) => c.yi);
+    const fit = (tau2) => { const w = C.map((c) => 1 / (c.vi + tau2)), XtWX = others.map((_, i) => others.map((__, j) => X.reduce((a, r, k) => a + r[i] * w[k] * r[j], 0)));
+      const cov = matInv(XtWX), XtWy = others.map((_, i) => X.reduce((a, r, k) => a + r[i] * w[k] * y[k], 0)), b = cov.map((r) => r.reduce((a, v, j) => a + v * XtWy[j], 0));
+      const res = y.map((yy, k) => yy - X[k].reduce((a, v, j) => a + v * b[j], 0)), Q = res.reduce((a, r, k) => a + w[k] * r * r, 0); return { w, cov, b, Q }; };
+    const fe = fit(0), df = n - p;
+    // generalised DL: tau2 = (Q - df) / tr(W - W X (X'WX)^-1 X' W)
+    let trP = 0; for (let k = 0; k < n; k++) { const xk = X[k], q = xk.reduce((a, v, i) => a + v * fe.cov[i].reduce((s2, c2, j) => s2 + c2 * xk[j], 0), 0); trP += fe.w[k] - fe.w[k] * fe.w[k] * q; }
+    const tau2 = df > 0 && trP > 0 ? Math.max(0, (fe.Q - df) / trP) : 0, re = fit(tau2), z = qnorm(1 - (1 - level) / 2);
+    // design-by-treatment decomposition (two-arm designs): within-design heterogeneity vs between-design inconsistency
+    const designs = new Map(); C.forEach((c, k) => { const key = [c.t1, c.t2].sort().join(' vs '); (designs.get(key) || designs.set(key, []).get(key)).push({ k, sign: c.t1 < c.t2 ? 1 : -1 }); });
+    let Qw = 0; for (const [, idx] of designs) { if (idx.length < 2) continue; const ws = idx.map(({ k }) => fe.w[k]), ys = idx.map(({ k, sign }) => sign * y[k]), m = ws.reduce((a, w, i) => a + w * ys[i], 0) / ws.reduce((a, b) => a + b, 0); Qw += ws.reduce((a, w, i) => a + w * (ys[i] - m) ** 2, 0); }
+    const dfW = n - designs.size, Qinc = Math.max(0, fe.Q - Qw), dfInc = designs.size - p;
+    const theta = new Map([[ref, { est: 0 }], ...others.map((t, i) => [t, { est: re.b[i], i }])]);
+    const varDiff = (a, b) => { const A1 = theta.get(a), B1 = theta.get(b), va = A1.i == null ? 0 : re.cov[A1.i][A1.i], vb = B1.i == null ? 0 : re.cov[B1.i][B1.i], cab = A1.i == null || B1.i == null ? 0 : re.cov[A1.i][B1.i]; return va + vb - 2 * cab; };
+    const direct = (a, b) => C.filter((c) => (c.t1 === a && c.t2 === b) || (c.t1 === b && c.t2 === a)).length;
+    const league = []; for (const a of T) for (const b of T) if (a !== b) { const est = theta.get(a).est - theta.get(b).est, se = Math.sqrt(Math.max(0, varDiff(a, b))); league.push({ a, b, est, se, lo: est - z * se, hi: est + z * se, p: 2 * pnormUpper(Math.abs(est / (se || 1e-12))), direct_studies: direct(a, b) }); }
+    // SUCRA from seeded multivariate-normal draws
+    const L = chol(re.cov), r = rng(seed), gauss = () => { let u = 0, v = 0; while (!u) u = r(); v = r(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); };
+    const rankSum = new Map(T.map((t) => [t, 0])), best = new Map(T.map((t) => [t, 0])), rankP = new Map(T.map((t) => [t, new Array(T.length).fill(0)]));
+    for (let sIt = 0; sIt < sims; sIt++) { const e = others.map(() => gauss()), draw = others.map((_, i) => re.b[i] + L[i].reduce((a, v, j) => a + v * e[j], 0));
+      const val = T.map((t) => (t === ref ? 0 : draw[theta.get(t).i])), order = T.map((t, i) => [t, val[i]]).sort((a, b) => (lowerBetter ? a[1] - b[1] : b[1] - a[1]));
+      order.forEach(([t], rk) => { rankSum.set(t, rankSum.get(t) + rk + 1); rankP.get(t)[rk]++; if (rk === 0) best.set(t, best.get(t) + 1); }); }
+    const K = T.length, sucra = T.map((t) => { const pr = rankP.get(t).map((x) => x / sims); let cum = 0, acc = 0; for (let j = 0; j < K - 1; j++) { cum += pr[j]; acc += cum; } return { t, sucra: +(100 * acc / (K - 1)).toFixed(1), p_best: +(100 * best.get(t) / sims).toFixed(1), mean_rank: +(rankSum.get(t) / sims).toFixed(2), studies: armCount.get(t) }; }).sort((a, b) => b.sucra - a.sucra);
+    const edges = [...designs].map(([key, idx]) => { const [a, b] = key.split(' vs '); return { a, b, k: idx.length }; });
+    return { reference: ref, treatments: T, studies: n, contrasts_dropped_disconnected: dropped, designs: designs.size, tau2: +tau2.toFixed(4),
+      heterogeneity: { Q_total: +fe.Q.toFixed(2), df: df, p: df > 0 ? +pchisqUpper(fe.Q, df).toFixed(4) : null, Q_within_designs: +Qw.toFixed(2), df_within: dfW, p_within: dfW > 0 ? +pchisqUpper(Qw, dfW).toFixed(4) : null },
+      inconsistency: dfInc > 0 ? { Q_between_designs: +Qinc.toFixed(2), df: dfInc, p: +pchisqUpper(Qinc, dfInc).toFixed(4), verdict: pchisqUpper(Qinc, dfInc) < 0.05 ? 'evidence of inconsistency between direct and indirect evidence: rankings must be interpreted with caution' : 'no statistical evidence of inconsistency (test has low power with few closed loops)' } : { verdict: 'not testable: the network has no closed loop (every comparison is informed by one design only)' },
+      vs_reference: others.map((t) => league.find((l) => l.a === t && l.b === ref)), league, sucra, edges, lower_is_better: lowerBetter, sims, seed,
+      rule: 'contrast-based frequentist NMA, random effects (generalised DerSimonian–Laird τ² common to all comparisons), 95% CI; SUCRA from 4000 seeded draws' };
+  }
+  function networkPlotSVG(res, title = 'Network of interventions') {
+    const W = 720, H = 460, cx = 360, cy = 240, R = 160, T = res.treatments, pos = new Map(T.map((t, i) => [t, [cx + R * Math.cos(-Math.PI / 2 + 2 * Math.PI * i / T.length), cy + R * Math.sin(-Math.PI / 2 + 2 * Math.PI * i / T.length)]]));
+    const n = new Map((res.sucra || []).map((x) => [x.t, x.studies])), maxK = Math.max(...res.edges.map((e) => e.k)), maxN = Math.max(...[...n.values()]);
+    let body = `<text x='20' y='22' font-size='13' font-weight='700'>${esc(title)}</text>`;
+    for (const e of res.edges) { const [x1, y1] = pos.get(e.a), [x2, y2] = pos.get(e.b); body += `<line x1='${x1}' y1='${y1}' x2='${x2}' y2='${y2}' stroke='#33302e' stroke-opacity='0.75' stroke-width='${1.5 + 7 * e.k / maxK}'/><text x='${(x1 + x2) / 2 + 4}' y='${(y1 + y2) / 2 - 4}' font-size='10.5' fill='#555'>${e.k}</text>`; }
+    for (const t of T) { const [x, y] = pos.get(t), rr = 8 + 16 * Math.sqrt((n.get(t) || 1) / maxN), right = x >= cx; body += `<circle cx='${x}' cy='${y}' r='${rr}' fill='${t === res.reference ? '#990f3d' : '#0d7680'}'/><text x='${x + (right ? rr + 6 : -rr - 6)}' y='${y + 4}' font-size='11.5' text-anchor='${right ? 'start' : 'end'}' fill='#1a1817'>${esc(String(t).slice(0, 34))} (${n.get(t) || 0})</text>`; }
+    body += `<text x='20' y='${H - 12}' font-size='10.5' fill='#6b6560'>Node size: number of study arms; line width and label: number of direct comparisons; red node: reference (${esc(res.reference)}).</text>`;
+    return svgWrap(W, H, body, title);
+  }
   /** Egger regression test (y/se on 1/se). Meaningful for k >= 10 only. */
   function egger(yi, vi) {
     const n = yi.length, x = vi.map((v) => 1 / Math.sqrt(v)), y = yi.map((v, i) => v * x[i]);
@@ -704,6 +770,24 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
     body += `<line x1='${left}' x2='${w - 20}' y1='${bottom}' y2='${bottom}' stroke='#1a1817'/><text x='${(w + left) / 2}' y='${h - 8}' font-size='11.5' text-anchor='middle' fill='#555'>${esc(xLabel)}</text>`;
     return svgWrap(w, h, body, title);
   }
+
+  /** Annual output with a projection band (bars = observed, line + shaded band = projection and 95% interval). */
+  function forecastSVG(years, fc, { title = 'Annual output and projection', w = 720 } = {}) {
+    const obs = years.map((y) => ({ k: String(y.k), v: +y.v })), proj = (fc && fc.horizon) || [];
+    const all = [...obs.map((o) => o.v), ...proj.map((p) => p.hi95)], max = Math.max(1, ...all), ticks = niceTicks(max), top = ticks[ticks.length - 1];
+    const n = obs.length + proj.length, left = 50, bottom = 250, H = 300, bw = (w - left - 20) / Math.max(1, n), Y = (v) => bottom - (bottom - 40) * v / top, X = (i) => left + i * bw + bw / 2;
+    let body = `<text x='20' y='18' font-size='13' font-weight='700'>${esc(title)}</text>`;
+    for (const t of ticks) body += `<line x1='${left}' x2='${w - 20}' y1='${Y(t)}' y2='${Y(t)}' stroke='#e4e1dc'/><text x='${left - 6}' y='${Y(t) + 4}' font-size='11' text-anchor='end' fill='#555'>${t}</text>`;
+    obs.forEach((o, i) => { body += `<rect x='${left + i * bw + bw * 0.12}' y='${Y(o.v)}' width='${bw * 0.76}' height='${bottom - Y(o.v)}' fill='#0d7680'/>`; });
+    if (proj.length) { const pts = proj.map((p, j) => [X(obs.length + j), p]);
+      body += `<path d='M${pts.map(([x, p]) => `${x},${Y(p.hi95)}`).join(' L')} L${pts.slice().reverse().map(([x, p]) => `${x},${Y(p.lo95)}`).join(' L')} Z' fill='#990f3d' fill-opacity='0.12' stroke='none'/>`;
+      body += `<polyline points='${pts.map(([x, p]) => `${x},${Y(p.projected)}`).join(' ')}' fill='none' stroke='#990f3d' stroke-width='2' stroke-dasharray='5 3'/>`;
+      body += `<line x1='${left + obs.length * bw}' x2='${left + obs.length * bw}' y1='40' y2='${bottom}' stroke='#888' stroke-dasharray='2 3'/><text x='${left + obs.length * bw + 4}' y='52' font-size='10.5' fill='#990f3d'>projection (95% interval)</text>`; }
+    const labels = [...obs.map((o) => o.k), ...proj.map((p) => String(p.year))], step = Math.ceil(n / 14);
+    labels.forEach((k, i) => { if (i % step === 0) body += `<text x='${X(i)}' y='${bottom + 16}' font-size='11' text-anchor='middle' fill='#555'>${esc(k)}</text>`; });
+    body += `<line x1='${left}' x2='${w - 20}' y1='${bottom}' y2='${bottom}' stroke='#1a1817'/><text x='${(w + left) / 2}' y='${H - 8}' font-size='11.5' text-anchor='middle' fill='#555'>Year</text>`;
+    return svgWrap(w, H, body, title);
+  }
   function niceTicks(max) { const p = Math.pow(10, Math.floor(Math.log10(max || 1))); const step = [1, 2, 5, 10].map((m) => m * p).find((s) => max / s <= 5) || p * 10; const t = []; for (let v = 0; v <= max + step * 0.999; v += step) t.push(+v.toFixed(6)); if (t[t.length - 1] < max) t.push(t[t.length - 1] + step); return t; }
 
   /** Forest plot. rows: [{label, yi, lo, hi, w}], pooled from meta(); back: transform for display (exp for ratios). */
@@ -970,6 +1054,68 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
     return { authors: N, levels: levels.length, table, ks_D: +D.toFixed(3), ks_critical_01: +crit.toFixed(3), consistent_with_inverse_square: D <= crit,
       exponent: est ? +est.exponent.toFixed(2) : null, exponent_note: est ? `least-squares estimate on ${est.points} productivity levels` : `not estimated: only ${levels.length} productivity levels (minimum 4)` };
   }
+
+  // ------------------------------------------------------------------ v10: classic bibliometric laws and projection
+  /* Benchmarked on Venâncio et al. (2025, Front Sports Act Living: Price's law with R², Lotka, Zipf, h-index) and
+     Morais et al. (2024, Front Sports Act Living: citations normalised by years since publication, 10-year projection
+     of publications by exponential smoothing with 95% intervals). Every value is computed here from the eligible
+     dataset; the writer receives numbers, never instructions to invent them. */
+  const lsq = (xs, ys) => { const n = xs.length, mx = xs.reduce((a, b) => a + b, 0) / n, my = ys.reduce((a, b) => a + b, 0) / n;
+    let sxy = 0, sxx = 0; for (let i = 0; i < n; i++) { sxy += (xs[i] - mx) * (ys[i] - my); sxx += (xs[i] - mx) ** 2; }
+    const b = sxx ? sxy / sxx : 0, a = my - b * mx; return { a, b }; };
+  const r2 = (obs, fit) => { const m = obs.reduce((a, b) => a + b, 0) / obs.length; const ss = obs.reduce((t, y) => t + (y - m) ** 2, 0), se = obs.reduce((t, y, i) => t + (y - fit[i]) ** 2, 0); return ss ? 1 - se / ss : null; };
+  /** Price's law of exponential growth: linear vs exponential model of annual output (full years, from the first year
+      with output). R² of both models is computed on the original scale so the two fits are directly comparable. */
+  function priceLaw(years) {
+    const ys = years.map((y) => ({ t: +y.k, v: +y.v })), i0 = ys.findIndex((y) => y.v > 0); const d = i0 < 0 ? [] : ys.slice(i0);
+    if (d.length < 6 || d.filter((y) => y.v > 0).length < 5) return { estimable: false, note: `not estimable: ${d.length} years from the first year with output (minimum 6, with at least 5 non-zero years)` };
+    const t = d.map((y) => y.t - d[0].t), v = d.map((y) => y.v);
+    const L = lsq(t, v), linFit = t.map((x) => L.a + L.b * x);
+    const pos = d.map((y, i) => ({ x: t[i], y: Math.log(y.v + 0.5) })); const E = lsq(pos.map((q) => q.x), pos.map((q) => q.y));
+    const expFit = t.map((x) => Math.max(0, Math.exp(E.a + E.b * x) - 0.5));
+    const rl = r2(v, linFit), re = r2(v, expFit), g = Math.exp(E.b) - 1;
+    const verdict = E.b > 0 && re != null && rl != null && re > rl ? 'exponential model fits better than linear: consistent with Price\u2019s law of exponential growth'
+      : E.b > 0 ? 'linear model fits at least as well as exponential: growth is not exponential (Price\u2019s law not supported)' : 'no growth or declining output: Price\u2019s law not supported';
+    return { estimable: true, years_modelled: `${d[0].t}\u2013${d[d.length - 1].t}`, n_years: d.length, linear: { slope_works_per_year: +L.b.toFixed(2), r2: rl == null ? null : +rl.toFixed(3) },
+      exponential: { annual_growth_percent: +(100 * g).toFixed(1), doubling_time_years: E.b > 0 ? +(Math.LN2 / E.b).toFixed(1) : null, r2: re == null ? null : +re.toFixed(3) },
+      supports_price_law: E.b > 0 && re > rl, verdict, rule: 'least squares; exponential fitted on ln(works + 0.5); R\u00b2 of both models on the original scale' };
+  }
+  /** Zipf's law on keyword frequencies with Donohue's (1973) transition point T = (\u22121 + \u221a(1 + 8\u00b7I1)) / 2,
+      I1 = number of keywords occurring exactly once; terms with frequency \u2265 T are the high-frequency core. */
+  function zipfLaw(freqs, works) {
+    const f = freqs.map(([k, v]) => ({ k, v: +v })).filter((x) => x.v > 0).sort((a, b) => b.v - a.v);
+    if (f.length < 20) return { estimable: false, note: `not estimable: ${f.length} distinct keywords (minimum 20)` };
+    const I1 = f.filter((x) => x.v === 1).length, T = (-1 + Math.sqrt(1 + 8 * I1)) / 2;
+    const xs = f.map((_, i) => Math.log(i + 1)), yv = f.map((x) => Math.log(x.v)), Z = lsq(xs, yv), fit = xs.map((x) => Z.a + Z.b * x);
+    const occ = f.reduce((a, b) => a + b.v, 0);
+    return { estimable: true, distinct_keywords: f.length, keyword_occurrences: occ, keywords_per_work: works ? +(occ / works).toFixed(2) : null,
+      zipf_slope: +Z.b.toFixed(2), r2_log_log: +(r2(yv, fit) || 0).toFixed(3), hapax_keywords: I1, transition_point: +T.toFixed(1),
+      high_frequency_core: f.filter((x) => x.v >= T).slice(0, 25).map((x) => ({ k: x.k, v: x.v })),
+      verdict: Math.abs(Z.b + 1) <= 0.35 ? 'slope close to \u22121: keyword distribution consistent with Zipf\u2019s law' : Z.b < -1.35 ? 'slope steeper than \u22121: vocabulary concentrated on few terms' : 'slope flatter than \u22121: vocabulary dispersed (many terms of similar frequency)',
+      rule: 'OLS of ln(frequency) on ln(rank) over all distinct cleaned keywords; Donohue transition point from the number of keywords occurring once' };
+  }
+  /** Ten-year projection of annual output: additive damped-trend exponential smoothing (ETS(A,Ad,N), Gardner &
+      McKenzie 1985) with parameters chosen by grid search on one-step squared error and 95% prediction intervals
+      from the ETS variance formula. A projection under the assumption that past dynamics continue, not a prediction. */
+  function holtForecast(years, h = 10) {
+    const ys = years.map((y) => ({ t: +y.k, v: +y.v })), i0 = ys.findIndex((y) => y.v > 0), d = i0 < 0 ? [] : ys.slice(i0);
+    if (d.length < 8 || d.reduce((a, b) => a + b.v, 0) < 15) return { estimable: false, note: `not estimable: ${d.length} years from the first year with output (minimum 8) and ${d.reduce((a, b) => a + b.v, 0)} works (minimum 15)` };
+    const y = d.map((x) => x.v); let best = null;
+    for (let a = 0.1; a <= 0.95; a += 0.05) for (let b = 0.05; b <= 0.6; b += 0.05) for (const phi of [0.8, 0.85, 0.9, 0.95, 0.98]) {
+      let l = y[0], tr = y.length > 1 ? y[1] - y[0] : 0, sse = 0;
+      for (let i = 1; i < y.length; i++) { const f = l + phi * tr, e = y[i] - f; sse += e * e; const ln = a * y[i] + (1 - a) * (l + phi * tr); tr = b * (ln - l) + (1 - b) * phi * tr; l = ln; }
+      if (!best || sse < best.sse) best = { a, b, phi, sse, l, tr }; }
+    const n1 = y.length - 1, sigma = Math.sqrt(best.sse / Math.max(1, n1 - 3)), out = []; let cum = 0;
+    for (let k = 1; k <= h; k++) { let damp = 0; for (let j = 1; j <= k; j++) damp += best.phi ** j; const fc = Math.max(0, best.l + damp * best.tr);
+      let v = 1; for (let j = 1; j < k; j++) { let s2 = 0; for (let i = 1; i <= j; i++) s2 += best.phi ** i; v += (best.a * (1 + best.b * s2)) ** 2; }
+      const se = sigma * Math.sqrt(v); cum += fc; out.push({ year: d[d.length - 1].t + k, projected: +fc.toFixed(1), lo95: +Math.max(0, fc - 1.96 * se).toFixed(1), hi95: +(fc + 1.96 * se).toFixed(1) }); }
+    const lastMean = y.slice(-3).reduce((p, q) => p + q, 0) / Math.min(3, y.length);
+    return { estimable: true, model: 'additive damped-trend exponential smoothing (ETS A,Ad,N)', alpha: +best.a.toFixed(2), beta: +best.b.toFixed(2), phi: best.phi, residual_sd: +sigma.toFixed(2),
+      fitted_on: `${d[0].t}\u2013${d[d.length - 1].t} (full years)`, horizon: out, mean_projected_per_year: +(cum / h).toFixed(1), recent_mean_per_year: +lastMean.toFixed(1),
+      caution: 'projection assumes that past publication dynamics continue; intervals widen with horizon and are wide when the series is short or irregular' };
+  }
+  /** Local h-index of authors computed from the global citation counts of their eligible works (corpus-bounded). */
+  function localH(cites) { const c = [...cites].sort((a, b) => b - a); let h = 0; while (h < c.length && c[h] >= h + 1) h++; return h; }
   /** Network metrics for an undirected weighted graph: density, components, clustering, degree and betweenness (Brandes). */
   function netMetrics(nodeIds, edges) {
     const adj = new Map(nodeIds.map((id) => [id, new Set()]));
@@ -1081,10 +1227,10 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
 
   Object.assign(ARS, { importRecords, placeLabels, esc, fold, normTitle, words, dice, cleanDoi, splitName, fromOpenAlex, fromPubMed, dedupe, verifyQuote,
     pnorm, qnorm, pt, qt, pchisqUpper, ES, meta, egger, initials, sentenceCaseIfCaps, labelRefs, formatRef, citeKeys, renderCites,
-    citekey, toRIS, parseRIS, toBibTeX, parseBibTeX, numbersIn, audit, prismaSVG, barSVG, forestSVG, networkSVG, fmtP,
+    citekey, toRIS, parseRIS, toBibTeX, parseBibTeX, numbersIn, audit, prismaSVG, barSVG, forecastSVG, forestSVG, nma, networkPlotSVG, networkSVG, fmtP,
     bradford, lotka, coauthorNetwork, cooccurrence, fromWork, normKeyword, communities, thematicMap, thematicSVG, PALETTE, sha256, toCSV, parseJSON, repairJSON, wrapText,
     sanitizeText, sanitizeMs, dropUngrounded, compactMs, undoRemoval, hygieneIssue,
-    louvain, modularity, clusterGraph, isCorporate, authorsSuspicious, canonicalMerges, normPages, wilson, kappa, lotkaTest, netMetrics, choosePeriods, isPlaceName, flowSVG, refCompleteness });
+    louvain, modularity, clusterGraph, isCorporate, authorsSuspicious, canonicalMerges, normPages, wilson, kappa, lotkaTest, priceLaw, zipfLaw, holtForecast, localH, netMetrics, choosePeriods, isPlaceName, flowSVG, refCompleteness });
   if (typeof module !== 'undefined') module.exports = ARS;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 
@@ -1986,6 +2132,23 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
         display: { est: back(re.estimate), lo: back(re.ciLow), hi: back(re.ciHigh), piLo: re.piLow == null ? null : back(re.piLow), piHi: re.piHigh == null ? null : back(re.piHigh) },
         rows: g.rows.map((r, i) => ({ label: r.id, yi: r.yi, lo: r.yi - 1.96 * Math.sqrt(r.vi), hi: r.yi + 1.96 * Math.sqrt(r.vi), w: re.weights[i] })) });
     }
+    // v10 network meta-analysis (Wang 2025 benchmark): when the studies compare 3+ distinct interventions for one outcome
+    an.nma = [];
+    const armTexts = [...new Set(inc0(P).flatMap((s) => [(P.extract[s.id] || {}).intervention, (P.extract[s.id] || {}).comparator]).filter(Boolean))];
+    if (armTexts.length >= 3) {
+      const tdom = await mapDomains(svc, armTexts, 'intervention and comparator arms of trials; name each domain as a treatment category a coach would recognise (e.g. "combined aquatic and dry-land training", "dry-land resistance training", "usual training (control)"); every usual-practice, no-intervention or swim-only comparator belongs to one control category whose name contains the word control');
+      for (const g of ranked.filter((g) => g.rows.length >= 4).slice(0, 3)) {
+        const Cn = g.rows.map((r) => { const x = P.extract[r.id] || {}; return { id: r.id, t1: tdom[x.intervention], t2: tdom[x.comparator] || (x.comparator ? null : 'usual training (control)'), yi: r.yi, vi: r.vi }; }).filter((c) => c.t1 && c.t2 && c.t1 !== c.t2);
+        if (new Set(Cn.flatMap((c) => [c.t1, c.t2])).size < 3) continue;
+        const sg = g.rows.map((r) => { const o = ((P.extract[r.id] || {}).outcomes || []).find((o) => (dom[o.outcome] || o.outcome) === g.domain && o.direction === 'favourable'); return o ? Math.sign(r.yi) : 0; }).filter(Boolean);
+        const lowerBetter = sg.length >= 2 ? sg.reduce((a, b) => a + b, 0) < 0 : false;
+        try { const res = A.nma(Cn, { lowerBetter });
+          an.nma.push({ domain: g.domain, measure: g.fam, ratio: ['OR', 'RR', 'HR'].includes(g.fam), ...res,
+            direction_rule: sg.length >= 2 ? `${lowerBetter ? 'lower' : 'higher'} values are better (inferred from ${sg.length} studies reporting a favourable effect)` : 'direction not determinable from the studies: higher values assumed better; the researcher must confirm before interpreting rankings',
+            treatment_map: Object.fromEntries(Object.entries(tdom).filter(([, v]) => res.treatments.includes(v))) });
+        } catch (e) { an.nma.push({ domain: g.domain, measure: g.fam, error: String(e.message || e) }); }
+      }
+    }
     // compatibility, model justification and GRADE-style certainty for every pooled outcome (computed from the data; the researcher confirms)
     const apMap = new Map(inc0(P).map((s) => [s.id, appraise((P.extract[s.id] || {}).appraisal)]));
     for (const pl of an.pooled) {
@@ -2093,9 +2256,10 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
     if (an.prisma) { an.prismaCheck = prismaValidate(an.prisma); an.figPrisma = A.prismaSVG(an.prisma, 'en', an.prismaCheck); } // conceptual v2: no PRISMA diagram
     an.figYears = A.barSVG(an.years.map(([k, v]) => ({ k, v })), { title: 'Included studies by publication year', xLabel: 'Year' });
     (an.pooled || []).forEach((p) => { p.forest = A.forestSVG(p.rows, p.re, { measure: p.measure, back: p.ratio ? Math.exp : (x) => x, ref: 0 }); });
+    (an.nma || []).forEach((m) => { if (!m.error) m.figNet = A.networkPlotSVG(m, `Network of interventions: ${m.domain}`); });
     if (an.netNodes) an.network = A.networkSVG(an.netNodes, an.netEdges, 'Construct relationships reported in included sources');
   }
-  function figSVG(P, ref) { const an = P.analysis || {}; if (String(ref).startsWith('pooled:')) return ((an.pooled || [])[+ref.split(':')[1]] || {}).forest || ''; return an[ref] || ''; }
+  function figSVG(P, ref) { const an = P.analysis || {}; if (String(ref).startsWith('nma:')) return ((an.nma || [])[+ref.split(':')[1]] || {}).figNet || ''; if (String(ref).startsWith('pooled:')) return ((an.pooled || [])[+ref.split(':')[1]] || {}).forest || ''; return an[ref] || ''; }
 
   // ------------------------------------------------------------------ writing
   function refFor(s) { return { key: s.id, id: s.id, title: s.title, year: s.year, authors: s.authors, venue: (s.full || {}).venue || s.venue, doi: s.doi, volume: s.volume, issue: s.issue, pages: s.pages, oa: s.oa, abstract: s.abstract, type: s.type, wid: /^W\d+$/.test(s.sid || '') ? s.sid : null }; }
@@ -2130,7 +2294,7 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
     const prv = (P.protocol || {}).prior_reviews; if (prv && prv.top) pk.prior_reviews = { found: prv.total, source: prv.source, overlap: prv.overlap ? prv.overlap.overlap : 'not assessed', closest: prv.overlap ? prv.overlap.closest : prv.top.slice(0, 3), unaddressed: prv.overlap ? prv.overlap.unaddressed : null, rule: 'position the contribution against these existing reviews; never claim to be the first review unless none was found, and then only as "no previous review was found in OpenAlex"' };
     if ((P.protocol || {}).framework) pk.question_framework = P.protocol.framework;
     if (an.evidenceTypes) Object.assign(pk, { evidence_types: an.evidenceTypes, concepts: an.concepts, populations: an.populations });
-    if (P.method === 'meta') pk.meta = { effect_rows_verified: an.effectRows, groups: an.metaGroups, pooled: (an.pooled || []).map((p) => ({ certainty: p.certainty, model: p.model, compatibility: p.compatibility, domain: p.domain, measure: p.measure, k: p.k, estimate: +p.display.est.toFixed(2), ci: [+p.display.lo.toFixed(2), +p.display.hi.toFixed(2)], p: +p.re.p.toPrecision(2), tau2: +p.re.tau2.toFixed(3), I2_percent: +p.re.I2.toFixed(1), Q: +p.re.Q.toFixed(2), Q_df: p.re.df, Q_p: +p.re.pQ.toPrecision(2), prediction_interval: p.display.piLo == null ? null : [+p.display.piLo.toFixed(2), +p.display.piHi.toFixed(2)], DL_estimate: +(p.ratio ? Math.exp(p.dl.estimate) : p.dl.estimate).toFixed(2), leave_one_out_range: p.looRange.map((x) => +x.toFixed(2)), egger: p.egger && { intercept: +p.egger.intercept.toFixed(2), p: +p.egger.p.toPrecision(2) }, studies: p.studies.map((s) => s.id) })), poolable: an.poolable };
+    if (P.method === 'meta') pk.meta = { network_meta_analyses: (an.nma || []).map((m) => (m.error ? { outcome: m.domain, not_performed: m.error } : { outcome: m.domain, measure: m.measure, reference: m.reference, treatments: m.treatments, studies: m.studies, tau2: m.tau2, heterogeneity: m.heterogeneity, inconsistency: m.inconsistency, versus_reference: m.vs_reference.map((v) => ({ treatment: v.a, estimate: +v.est.toFixed(3), ci: [+v.lo.toFixed(3), +v.hi.toFixed(3)], p: +v.p.toFixed(4), direct_studies: v.direct_studies })), sucra: m.sucra, direction_rule: m.direction_rule, reporting_rule: 'Report NMA results exactly as computed. A high SUCRA is not proof of superiority: always pair it with the effect estimate and CI; state inconsistency results; do not rank treatments when the direction rule says it was not determinable.' })), effect_rows_verified: an.effectRows, groups: an.metaGroups, pooled: (an.pooled || []).map((p) => ({ certainty: p.certainty, model: p.model, compatibility: p.compatibility, domain: p.domain, measure: p.measure, k: p.k, estimate: +p.display.est.toFixed(2), ci: [+p.display.lo.toFixed(2), +p.display.hi.toFixed(2)], p: +p.re.p.toPrecision(2), tau2: +p.re.tau2.toFixed(3), I2_percent: +p.re.I2.toFixed(1), Q: +p.re.Q.toFixed(2), Q_df: p.re.df, Q_p: +p.re.pQ.toPrecision(2), prediction_interval: p.display.piLo == null ? null : [+p.display.piLo.toFixed(2), +p.display.piHi.toFixed(2)], DL_estimate: +(p.ratio ? Math.exp(p.dl.estimate) : p.dl.estimate).toFixed(2), leave_one_out_range: p.looRange.map((x) => +x.toFixed(2)), egger: p.egger && { intercept: +p.egger.intercept.toFixed(2), p: +p.egger.p.toPrecision(2) }, studies: p.studies.map((s) => s.id) })), poolable: an.poolable };
     if (P.method === 'conceptual') Object.assign(pk, { constructs: an.constructs.slice(0, 14).map((c) => ({ construct: c.name, sources: c.n, definitions: c.defs.slice(0, 4) })), theories: an.theories.slice(0, 12), relationships: an.relations.slice(0, 20), source_types: an.sourceTypes });
     return pk;
   }
@@ -2225,6 +2389,13 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
       rows: an.pooled.map((p) => { const d = (n) => { const x = p.certainty.domains.find((q) => q.domain === n); return x.downgrade == null ? 'not assessed' : x.downgrade ? `serious (−${x.downgrade})` : 'not serious'; }; return [p.domain, p.k, `${p.measure} ${p.display.est.toFixed(2)} (${p.display.lo.toFixed(2)} to ${p.display.hi.toFixed(2)})`, d('risk of bias'), d('inconsistency'), d('imprecision'), d('publication bias'), d('indirectness'), p.certainty.level]; }),
       widths: [3, 1, 3, 2, 2, 2, 2, 2, 2], note: 'Start: high for randomised trials, low when non-randomised studies are included. Downgraded one level when > 50% of the weight comes from studies at high/serious risk of bias; when I² ≥ 50%; when the 95% CI includes no effect or fewer than 400 participants (two levels when both); when the Egger test p < 0.10 (k ≥ 10). Indirectness requires researcher judgement; the model choice and ratings were reviewed by the researcher before submission.' });
     if (an.pooled) an.pooled.forEach((p, i) => out.push({ t: 'fig', ref: 'pooled:' + i, caption: `Forest plot: ${p.domain} (${p.measure}, random effects REML, k = ${p.k})` }));
+    (an.nma || []).forEach((m, i) => { if (m.error) return; const f2 = (v) => (m.ratio ? Math.exp(v) : v).toFixed(2);
+      out.push({ t: 'fig', ref: 'nma:' + i, caption: `Network of interventions for ${m.domain} (${m.studies} studies, ${m.treatments.length} treatments; reference: ${m.reference})` });
+      out.push({ t: 'table', caption: `Network meta-analysis for ${m.domain}: effect of each treatment versus ${m.reference} and ranking (${m.measure}, random effects, τ² = ${m.tau2}; SUCRA from ${m.sims} draws; ${m.direction_rule})`, header: ['Treatment', `${m.measure} vs ${m.reference} (95% CI)`, 'Direct studies', 'SUCRA (%)', 'P(best) (%)', 'Mean rank'],
+        rows: m.sucra.map((x) => { const v = m.league.find((l) => l.a === x.t && l.b === m.reference); return [x.t, x.t === m.reference ? 'reference' : `${f2(v.est)} (${f2(v.lo)} to ${f2(v.hi)})`, x.t === m.reference ? '—' : v.direct_studies, x.sucra, x.p_best, x.mean_rank]; }), widths: [3.2, 2.6, 1.2, 1.1, 1.1, 1.1],
+        note: `${m.inconsistency.verdict}${m.inconsistency.p != null ? ` (Q = ${m.inconsistency.Q_between_designs}, df = ${m.inconsistency.df}, p = ${m.inconsistency.p})` : ''}. SUCRA is the surface under the cumulative ranking curve (100% = always best); rankings are probabilistic and must be read together with the effect sizes and their uncertainty.` });
+      const T = m.sucra.map((x) => x.t); out.push({ t: 'table', caption: `League table for ${m.domain}: every pairwise comparison (row versus column, ${m.measure}, 95% CI; * marks a CI that excludes ${m.ratio ? 1 : 0})`, header: ['', ...T],
+        rows: T.map((a) => [a, ...T.map((b) => { if (a === b) return a; const l = m.league.find((q) => q.a === a && q.b === b); const sig = l.lo > 0 || l.hi < 0; return `${f2(l.est)} (${f2(l.lo)}, ${f2(l.hi)})${sig ? ' *' : ''}`; })]), widths: [2.4, ...T.map(() => 2)] }); });
     if (P.method === 'scoping') out.push({ t: 'table', caption: 'Evidence map: sources by concept and evidence type', header: ['Concept domain', 'Evidence types', 'Sources'], rows: an.concepts.map(([c, n]) => [c, [...new Set(an.map.filter((m) => m.concept === c).map((m) => m.type))].join(', '), an.map.filter((m) => m.concept === c).map((m) => cite(m.id)).join(' ')]), widths: [3, 3, 4], cites: an.map.map((m) => m.id) });
     if (P.method === 'conceptual') { out.push({ t: 'table', caption: 'Construct definitions across sources', header: ['Construct', 'Sources', 'Definitions (paraphrased by source)'], rows: an.constructs.slice(0, 12).map((c) => [c.name, c.n, c.defs.slice(0, 3).map((d) => `${trim(d.definition, 140)} ${cite(d.id)}`).join(' | ')]), widths: [2.5, 1, 7], cites: an.constructs.flatMap((c) => c.defs.map((d) => d.id)) }); out.push({ t: 'fig', ref: 'network', caption: 'Relationships between constructs reported in included sources' }); }
     out.push(...disc(), ...contribFig(P));
@@ -3120,7 +3291,14 @@ RECORDS: ${JSON.stringify(items)}`;
     const searchQuality = { precision_final_query: adopted ? adopted.precision : 'not piloted (query edited by the researcher after the pilot)',
       recall_vs_pubmed_benchmark: adopted && adopted.recall ? adopted.recall : `not estimable: ${B.available ? 'query not piloted' : (B.reason || 'no benchmark')}`,
       recall_vs_citations_of_eligible_works: P.recallCitation ? P.recallCitation.estimate : 'not estimable (fewer than 10 candidate references)', possibly_missed_relevant_works: P.recallCitation ? P.recallCitation.missed.length : null };
-    const an = { method: 'bibliometric', v: 6, layers: P.layers, flow, pilots: P.pilots, searchQuality, screening: ss, verification: (P.verify || {}).stats || null,
+    // v10 laws (Venâncio 2025; Morais 2024): growth model, keyword law, projection, author impact
+    const price = A.priceLaw(years), zipf = A.zipfLaw(kwFreq, kwLists.filter((x) => x.kws.length).length), forecast = A.holtForecast(years, 10);
+    const citesOf = (s) => (s.full || {}).cited ?? s.cited ?? 0, auCites = new Map();
+    for (const w of W) for (const a of (w.s.authors || []).filter(person)) { const id = aid(a); (auCites.get(id) || auCites.set(id, []).get(id)).push(citesOf(w.s)); }
+    const authorImpact = authors.slice(0, 15).map((a) => { const c = auCites.get(a.id) || []; return { k: a.name, id: a.id, works: a.v, citations: c.reduce((x, y) => x + y, 0), h_local: A.localH(c), citations_per_work: c.length ? +(c.reduce((x, y) => x + y, 0) / c.length).toFixed(1) : 0 }; });
+    const nowY = new Date().getFullYear(), cpy = (s) => +(citesOf(s) / Math.max(1, nowY - (s.year || nowY))).toFixed(1);
+    const topNormalized = [...E].filter((s) => s.year).sort((a, b) => cpy(b) - cpy(a)).slice(0, 10).map((s) => ({ id: s.id, year: s.year, title: s.title, venue: (s.full || {}).venue || s.venue, cited: citesOf(s), citesPerYear: cpy(s) }));
+    const an = { method: 'bibliometric', v: 7, price, zipf, forecast, authorImpact, topNormalized, layers: P.layers, flow, pilots: P.pilots, searchQuality, screening: ss, verification: (P.verify || {}).stats || null,
       years, zeroYears, firstYear: first && first.k, lastYear: last && last.k, cagr, total: W.length,
       sources, zoneCount, authors: authors.slice(0, 20).map((a) => ({ k: a.name, v: a.v, id: a.id })), nAuthors: authors.length, singleWorkAuthorsPct: authors.length ? +(100 * authors.filter((a) => a.v === 1).length / authors.length).toFixed(1) : null,
       meanAuthorsPerWork: nAuth.length ? +(nAuth.reduce((a, b) => a + b, 0) / nAuth.length).toFixed(2) : null, lotka, collab,
@@ -3262,6 +3440,7 @@ RECORDS: ${JSON.stringify(items)}`;
     const an = P.analysis; if (!an) return;
     if (an.flow) an.figFlow = A.flowSVG(an.flow.map((f) => (f.added != null ? { label: `Combined, after adding ${f.added} PubMed records not found by the OpenAlex query`, n: f.n } : f)), 'Record identification, screening and eligibility');
     an.figYears = A.barSVG(an.years, { title: 'Annual scientific production (eligible works)', xLabel: 'Year' });
+    an.figForecast = an.forecast && an.forecast.estimable ? A.forecastSVG(an.years, an.forecast, { title: 'Annual output (full years) and 10-year projection' }) : '';
     an.figSources = A.barSVG(an.sources.slice(0, 15).map((x) => ({ k: x.k, v: x.v })), { title: 'Most productive journals (eligible works)', horizontal: true });
     an.figCountries = A.barSVG(an.countries.slice(0, 15).map((x) => ({ k: x.k, v: x.v })), { title: 'Most productive countries (author affiliations)', horizontal: true });
     an.figCoword = A.networkSVG(an.coword.nodes, an.coword.edges, 'Keyword co-occurrence network (colour = thematic cluster)');
@@ -3279,14 +3458,19 @@ RECORDS: ${JSON.stringify(items)}`;
     const an = P.analysis, cite = (id) => `[@${id}]`, out = [];
     if (an.flow) out.push({ t: 'fig', ref: 'figFlow', caption: 'Record identification, screening and eligibility' });
     out.push({ t: 'fig', ref: 'figYears', caption: 'Annual scientific production of eligible works (full years only)' });
+    const PR = an.price; if (PR && PR.estimable) out.push({ t: 'table', caption: `Growth model of annual output (Price’s law), ${PR.years_modelled}: ${PR.verdict}`, header: ['Model', 'Parameter', 'R²'], rows: [['Linear', `${PR.linear.slope_works_per_year} works per year`, PR.linear.r2], ['Exponential', `${PR.exponential.annual_growth_percent}% per year; doubling time ${PR.exponential.doubling_time_years ?? '–'} years`, PR.exponential.r2]], widths: [2, 5, 1.2] });
+    if (an.figForecast) out.push({ t: 'fig', ref: 'figForecast', caption: `Observed annual output and 10-year projection with 95% prediction interval (${an.forecast.model}; α = ${an.forecast.alpha}, β = ${an.forecast.beta}, φ = ${an.forecast.phi}); a projection, not a prediction` });
     out.push({ t: 'table', caption: `Most productive journals and Bradford zones (zones computed on all ${an.sources.length} journals)`, header: ['Journal', 'Documents', 'Bradford zone'], rows: an.sources.slice(0, 15).map((s) => [s.k, s.v, s.zone]), widths: [6, 1.5, 1.5] });
     const L = an.lotka || {};
     out.push({ t: 'table', caption: "Author productivity distribution compared with Lotka's inverse-square law", header: ['Works per author', 'Authors', 'Observed %', 'Expected % (n = 2)'], rows: (L.table || []).map((r) => [r.works, r.authors, r.observed_pct, r.expected_pct_inverse_square]), widths: [2, 1.5, 1.5, 2], note: L.authors ? `Kolmogorov–Smirnov D = ${L.ks_D} (critical value at α = 0.01: ${L.ks_critical_01}). Exponent ${L.exponent == null ? L.exponent_note : '= ' + L.exponent}.` : '' });
     const C = an.collab;
+    if (an.authorImpact && an.authorImpact.length) out.push({ t: 'table', caption: 'Most productive authors with corpus-bounded impact (h-index computed only from their eligible works)', header: ['Author', 'Works', 'Citations', 'Citations per work', 'Local h-index'], rows: an.authorImpact.slice(0, 10).map((a) => [a.k, a.works, a.citations, a.citations_per_work, a.h_local]), widths: [4, 1, 1.2, 1.4, 1.2] });
     out.push({ t: 'table', caption: 'Collaboration indicators of the eligible works', header: ['Indicator', 'Value'], rows: [['Distinct authors (OpenAlex author IDs)', C.authors], ['Co-authorship links', C.coauthor_links], ['Network density', C.density], ['Connected components', C.components], ['Largest component: authors (%)', `${C.largest_component_authors} (${C.largest_component_percent}%)`], ['Mean degree', C.mean_degree], ['Average clustering coefficient', C.clustering_coefficient], ['Single-authored works (%)', `${C.single_authored_works} (${C.single_authored_percent}%)`], ['Collaboration index (authors per multi-authored work)', C.collaboration_index], ['International co-authorship (% of works with affiliation country)', C.international_percent == null ? 'n/a' : `${C.international_works} of ${C.works_with_country} (${C.international_percent}%)`]], widths: [6, 3] });
     out.push({ t: 'fig', ref: 'figCountries', caption: 'Most productive countries (by author affiliation; a work counts once per country)' });
     if (an.figCoauthor) out.push({ t: 'fig', ref: 'figCoauthor', caption: 'Largest co-authorship component (authors ranked by degree)' });
     out.push({ t: 'table', caption: 'Most cited eligible works (global citations in OpenAlex)', header: ['Work', 'Year', 'Journal', 'Citations', 'Per year'], rows: an.topCited.map((t) => [cite(t.id), t.year, t.venue || '', t.cited, t.citesPerYear]), widths: [3.2, 0.9, 3.6, 1.1, 1], cites: an.topCited.map((t) => t.id) });
+    if (an.topNormalized && an.topNormalized.length) out.push({ t: 'table', caption: 'Highest-impact eligible works after normalising citations by years since publication (citations ÷ years since publication; reduces the advantage of older works)', header: ['Work', 'Year', 'Citations', 'Citations per year'], rows: an.topNormalized.slice(0, 8).map((t) => [cite(t.id), t.year, t.cited, t.citesPerYear]), widths: [4.5, 1, 1.2, 1.5], cites: an.topNormalized.slice(0, 8).map((t) => t.id) });
+    const ZP = an.zipf; if (ZP && ZP.estimable) out.push({ t: 'table', caption: `Keyword distribution (Zipf’s law): ${ZP.distinct_keywords} distinct keywords, ${ZP.keyword_occurrences} occurrences (${ZP.keywords_per_work} per work); slope ${ZP.zipf_slope}, R² ${ZP.r2_log_log}; ${ZP.verdict}. High-frequency core above Donohue’s transition point T = ${ZP.transition_point}`, header: ['Keyword', 'Occurrences'], rows: ZP.high_frequency_core.slice(0, 15).map((x) => [x.k, x.v]), widths: [5, 1.5] });
     out.push({ t: 'fig', ref: 'figCoword', caption: 'Keyword co-occurrence network after removing search-defining terms and place or organisation names; colours mark clusters' });
     out.push({ t: 'fig', ref: 'figThematic', caption: 'Thematic map of keyword clusters (Callon centrality and density)' });
     out.push({ t: 'table', caption: 'Thematic clusters by quadrant', header: ['Cluster (leading terms)', 'Quadrant', 'Centrality', 'Density', 'Frequency'], rows: an.thematic.clusters.map((c) => [clusterLabel(c), c.quadrant, c.centrality, c.density, c.freq]), widths: [5, 2.4, 1.2, 1.2, 1.2] });
@@ -3326,7 +3510,10 @@ RECORDS: ${JSON.stringify(items)}`;
       thematic_architecture: an.architecture ? { ...an.architecture, links: an.architecture.links.filter((l) => l.works > 0).sort((a, b) => b.works - a.works).slice(0, 12).map((l) => ({ themes: [an.architecture.themes[l.a].label, an.architecture.themes[l.b].label], works_with_both: l.works, jaccard: l.jaccard })), gaps: an.architecture.gaps.map((g) => ({ themes: [g.a_label, g.b_label], works_with_both: g.works, jaccard: g.jaccard })), anchors: an.architecture.anchors.map((a) => ({ key: a.key, local_citations: a.local, share_of_theme_works_citing: Object.fromEntries(an.architecture.themes.map((t, j) => [t.label, a.share_by_theme[j]])) })) } : 'not computed (fewer than 3 themes or 30 works)',
       corporate_authorships_excluded_from_author_indicators: an.corporateAuthorships,
       cocitation: { works_queried: an.cocit.analysed, works_with_references: an.cocit.withRefs, coverage: an.cocit.coverage, top_references: an.cocit.top.map((r) => ({ key: refKey(P, r.id), title: r.title, year: r.year, local_citations: r.local })), clusters: an.cocit.clusters.map((c) => ({ cluster: c.cluster, keys: c.refs.map((x) => refKey(P, x)) })) },
-      most_cited_eligible: an.topCited.map((t) => ({ key: t.id, cited_by: t.cited, citations_per_year: t.citesPerYear, year: t.year, title: t.title })) };
+      most_cited_eligible: an.topCited.map((t) => ({ key: t.id, cited_by: t.cited, citations_per_year: t.citesPerYear, year: t.year, title: t.title })),
+      growth_model_price_law: an.price || 'not computed', keyword_law_zipf: an.zipf || 'not computed', publication_projection_10y: an.forecast || 'not computed',
+      author_impact_local_h: an.authorImpact || [], highest_normalised_impact: (an.topNormalized || []).map((t) => ({ key: t.id, year: t.year, cited_by: t.cited, citations_per_year: t.citesPerYear })),
+      laws_reporting_rule: 'Report Price, Zipf and the projection exactly as computed (model, R², interval). If a law is "not estimable", say so with the reason; never describe a projection as a certainty.' };
   };
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 
@@ -3571,6 +3758,7 @@ ${JSON.stringify(pairs.map((u) => ({ k: u.k, source: u.text, translation: u.out 
     const an = P.analysis || {}, bib = P.method === 'bibliometric' && an.method === 'bibliometric';
     const base = { figure: ref, project: { id: P.id, topic: P.topic, method: A.METHODS[P.method].label }, engine: A.ENGINE, generated_from: 'P.analysis (computed by the app from the project dataset; not edited by hand)', created: new Date().toISOString() };
     const R = (method, data, parameters, source) => ({ ...base, method, parameters: parameters || {}, data, source_fields: source });
+    if (String(ref).startsWith('nma:')) { const m = (an.nma || [])[+ref.split(':')[1]] || {}; return R('Frequentist network meta-analysis: network geometry (nodes = treatments, edges = direct comparisons)', { treatments: m.treatments, edges: m.edges, reference: m.reference }, { tau2: m.tau2, rule: m.rule }, ['analysis.nma']); }
     if (String(ref).startsWith('pooled:')) { const p = (an.pooled || [])[+ref.split(':')[1]] || {};
       return R('Random-effects meta-analysis (forest plot); estimates and confidence intervals per study and pooled', { outcome: p.outcome, measure: p.measure, rows: p.rows, pooled_random_effects: p.re, heterogeneity: pick(p, ['tau2', 'I2', 'Q', 'df', 'p_het']) }, { estimator: p.estimator || 'DerSimonian–Laird', ratio_scale: !!p.ratio }, ['analysis.pooled']); }
     switch (ref) {
@@ -4905,13 +5093,105 @@ CITED FINDINGS: ${JSON.stringify([...new Set(items.flatMap((x) => x.builds_on ||
   };
 
   /** Chooses the blueprint: researcher's choice, then a custom one from an uploaded exemplar, else the best fit for method and topic. */
+
+  /* v10 BENCHMARK BLUEPRINTS — the researcher's seven reference articles (Dec 2026), one architecture per method.
+     ATM: each blueprint keeps the exemplar's strongest moves (amati–tiru) and adds the fixes for the weaknesses found
+     when the exemplar was read in full (modifikasi). Moves are generic; no wording, finding or number is reused. */
+  const BENCH = {
+    slr: { label: 'Benchmark SLR (Patil et al. 2026, Discover Applied Sciences) — dimodifikasi', short: 'Acuan peneliti: SLR pemetaan + taksonomi + peta jalan',
+      exemplar: 'Patil, Goudar & Hukkeri, 2026, Discover Applied Sciences 8:156, doi 10.1007/s42452-025-08156-x', methods: ['slr'], benchmark: true, keyPoints: true,
+      abstract: 'Unstructured abstract of 180–230 words: the gap, the number of studies and years reviewed, the dominant pattern with its share, the key absence, the proposed framework, and the contribution. Follow with an "Article highlights" box of three one-sentence points.',
+      sections: {
+        bg: ['Open with the broader field where the technology or practice is already established, then contrast it with the target domain where adoption is slower.', 'Explain the domain-specific constraints that make transfer difficult (environment, measurement, task specificity), as a numbered or clearly separated list of challenges.', 'State the precise research gap as the absence of an integrated solution, not just a lack of studies.', 'Add a short "novelty and relevance" passage with a comparison against earlier reviews (scope, methods covered, ethical and practical coverage), using only prior reviews present in the pack.', 'Close with the review questions and a one-sentence roadmap of the sections.'],
+        methods: ['Report the guideline (PRISMA 2020) and registration status truthfully; if not registered, say so.', 'List EXACTLY the same databases everywhere in the article (the exemplar named different database sets in different sections — never do this) with dates of last search and the full Boolean string.', 'Numbered inclusion and exclusion criteria, then two-stage screening with dual reviewers or dual AI passes plus researcher verification, giving the agreement statistic.', 'A multidimensional classification framework (e.g. method × data source × application area) defined before coding, with the definitions of each category.', 'A formal risk-of-bias or quality appraisal with a named instrument matched to each design (the exemplar used an informal judgement — replace it with RoB 2, ROBINS-I, JBI, CASP or MMAT as appropriate) and how it informed the synthesis.'],
+        results: ['Selection counts identical to the flow diagram.', 'Study characteristics and a categorisation table counting studies per category, including categories with zero studies (absence is a finding).', 'Synthesis organised by the classification framework: for each category, what was done, typical performance figures with their validation design, and limitations.', 'Publication trend by year and by country only when the pack provides them.', 'Risk-of-bias distribution and how many studies used external validation.'],
+        discussion: ['Lead with the central gap the evidence reveals, then the drivers of that gap.', 'Challenges and opportunities organised by data, technical/model, methodological and integration/usability barriers, each with a mitigation strategy.', 'A taxonomy or framework figure that the results justify, described as a proposal, not as a validated system.', 'Ethical and practical considerations specific to the population (e.g. minors, privacy, fairness, cost).', 'A prioritised research roadmap (high feasibility / immediate impact → long-term), with time horizons.', 'Limitations of the review itself (language, databases, grey literature, appraisal).'],
+        conclusion: ['Restate the number of studies and the central finding, then three to five specific directions; do not introduce new findings.'] },
+      tables: ['Categorisation of included studies by the classification framework (including empty categories)', 'Methods × application × key contribution per study', 'Comparison with earlier reviews', 'Barriers and mitigation strategies', 'Risk of bias per study'],
+      figures: ['PRISMA 2020 flow diagram', 'Timeline or publication trend', 'Taxonomy / conceptual framework'], reviewerChecks: ['prior', 'quality', 'registration'] },
+    scoping: { label: 'Benchmark Scoping (Simoes et al. 2026, Sensors) — dimodifikasi', short: 'Acuan peneliti: scoping PRISMA-ScR + peta bukti',
+      exemplar: 'Simoes et al., 2026, Sensors 26:4221, doi 10.3390/s26134221', methods: ['scoping'], benchmark: true,
+      abstract: 'Unstructured abstract of 180–220 words: field context, aim "to map", guideline (PRISMA-ScR), databases and dates, number of sources and years, the convergent pattern, the single most consequential gap, and the next step for the field.',
+      sections: {
+        bg: ['Define the competing conceptual frameworks of the topic and what each emphasises (with a figure when available).', 'Show what those frameworks have enabled (outcomes, metrics) and what the traditional method costs in practice.', 'Explain the newer approach and why the field is methodologically heterogeneous.', 'State that no synthesis has mapped the methodological landscape (only if prior-review facts support it) and why a scoping review rather than a systematic review fits.', 'Give the objective as "to map" followed by numbered mapping questions, and a one-sentence outline of sections.'],
+        methods: ['PRISMA-ScR (Tricco 2018) with the checklist as supplementary material; protocol registration with its timing stated honestly (prospective is better; the exemplar registered retrospectively).', 'Search: databases with justification for including or excluding each, dates, the full Boolean string, and backward reference checking.', 'Eligibility as numbered inclusion and exclusion criteria.', 'Two-stage selection by multiple reviewers with conflict resolution.', 'An a-priori charting form, pilot-tested on a few sources and then refined, with every charted variable listed; charting in duplicate.', 'Optional appraisal: scoping reviews need not appraise, but say so explicitly and, where feasible, add a light methodological-quality descriptor so that weaker sources are not treated as equal (improvement on the exemplar).'],
+        results: ['Selection with counts matching the PRISMA-ScR diagram, listing full-text exclusion reasons with numbers.', 'Source characteristics: years (share in the last decade), participants, levels — as a table.', 'One subsection per mapping question, each with counts and percentages of sources (e.g. "n = 10, 67%") and a summary table.', 'Validation or quality practices of the sources and the outcomes they report, as a frequency figure.'],
+        discussion: ['Open by restating the objective and characterising the field in one sentence (e.g. "converged on X yet heterogeneous in Y").', 'One paragraph per mapping dimension: what converged, why it may have converged, and what that convergence excluded.', 'Identify methodological concerns (e.g. adoption without validation) and their downstream consequences for reported outcomes.', 'Name the single most consequential gap explicitly and propose the concrete methodological advance that would close it.', 'Limitations of the review (no appraisal, databases not searched, language).'],
+        conclusion: ['Summarise the convergence, the two or three gaps, and two prioritised directions for future work.'] },
+      tables: ['Characteristics of sources (participants, level, setting)', 'Charted characteristics per source (method, device or intervention, framework, approach, validation)', 'Validation details of sources that validated their method'],
+      figures: ['PRISMA-ScR flow diagram', 'Frequency of outcomes or metrics reported across sources'], reviewerChecks: ['prior', 'registration'] },
+    meta: { label: 'Benchmark Meta-analysis (Wang et al. 2025, Frontiers in Physiology) — dimodifikasi', short: 'Acuan peneliti: NMA dua tingkat + SUCRA',
+      exemplar: 'Wang, Liu, Zhao & Gao, 2025, Frontiers in Physiology 16:1636595, doi 10.3389/fphys.2025.1636595', methods: ['meta'], benchmark: true,
+      abstract: 'Structured abstract with Objective, Methods, Results, Conclusion (250–300 words). Results give the number of trials and participants and, for the main outcomes, the effect (MD or SMD with 95% CI) and the SUCRA ranking of the leading intervention.',
+      sections: {
+        bg: ['Establish why supplementary interventions matter for performance and which mechanisms they target.', 'Describe the intervention families and how they are delivered in practice.', 'Summarise earlier pairwise meta-analyses and the limitation that they compared each modality only with control.', 'Explain why network meta-analysis (and a hierarchical / two-tier design when interventions differ on two dimensions) answers the question, then state the aim.'],
+        methods: ['PRISMA 2020 plus PRISMA-NMA; prospective registration with the identifier only if the facts contain one.', 'Databases, dates, search terms (full strategy in supplementary material), additional sources.', 'Eligibility by PICOS: participants, interventions, comparators, outcomes, randomised design; exclusions.', 'Dual independent extraction with arbitration; handling of change scores and missing SDs (Cochrane Handbook); contacting authors.', 'Outcomes: primary (performance) and secondary (sport-specific skills) with how they were measured.', 'Risk of bias with RoB 2 at study level.', 'Coding of interventions into tiers (environment, then modality).', 'Statistics: random effects, MD or SMD with 95% CI, I², SUCRA, network plots, inconsistency testing (design-by-treatment or node-splitting — report it, the exemplar did not), funnel plots and Egger test, and certainty of evidence (GRADE / CINeMA — add it).'],
+        results: ['Selection and characteristics (years, sample sizes, sex composition, ages, anthropometrics) with medians and ranges.', 'For each outcome: number of studies and participants, network geometry, the ranking by SUCRA, and every statistically significant pairwise difference with MD/SMD and 95% CI.', 'Second-tier results within the best-performing tier, outcome by outcome.', 'Risk of bias and publication bias.', 'Inconsistency and certainty for each network (improvement on the exemplar).'],
+        discussion: ['Three key findings in order of strength.', 'Mechanistic explanation of why the leading intervention works (neuromuscular, metabolic, technical transfer), separating mechanism (argued) from effect (measured).', 'Position relative to earlier pairwise reviews and what the network adds.', 'Practical prescription for coaches by event distance, framed by certainty.', 'Limitations: small trials, heterogeneity of protocols, sparse networks, no sex-specific analysis, SUCRA instability.'],
+        conclusion: ['One to three sentences: the most effective strategy, the targeted adjuncts, and the evidence certainty.'] },
+      tables: ['League table of network estimates per outcome (all pairwise comparisons)', 'Effect versus reference with SUCRA and P(best)', 'Characteristics of included trials', 'Risk of bias (RoB 2)', 'Certainty of evidence'],
+      figures: ['PRISMA 2020 flow diagram', 'Network plot per outcome', 'SUCRA ranking per outcome', 'Forest plots of pairwise pooling'], reviewerChecks: ['quality', 'certainty', 'registration'] },
+    bibliometric: { label: 'Benchmark Bibliometrik (Venâncio 2025 + Morais 2024, Frontiers in Sports and Active Living) — dimodifikasi', short: 'Acuan peneliti: hukum Price/Lotka/Zipf + jaringan + prakiraan',
+      exemplar: 'Venâncio et al., 2025, Front. Sports Act. Living 7:1603576, doi 10.3389/fspor.2025.1603576; Morais et al., 2024, Front. Sports Act. Living 6:1413182, doi 10.3389/fspor.2024.1413182', methods: ['bibliometric'], benchmark: true,
+      abstract: 'Structured abstract (Background/Aim, Methods, Results, Conclusion; 200–250 words) or unstructured equivalent: database(s), window and query, number of works, growth pattern with the peak year, leading authors, institutions and countries with their counts, dominant keywords and their shift over time, and the projection.',
+      sections: {
+        bg: ['Explain why the topic matters for performance and practice, with the mechanism behind it.', 'Summarise what traditional reviews have and have not achieved, then what bibliometric analysis adds (trends, key contributors, collaboration networks, emerging clusters).', 'State that no bibliometric analysis of this exact topic exists (only if supported) and give the aim and expected outputs.'],
+        methods: ['Design classification (theoretical, retrospective) and the analysis phases (topic, method, collection, analysis, visualisation, interpretation).', 'Data source(s) with justification; search equation(s) with field tags; when several nomenclatures exist, use more than one search strategy and explain why (Morais).', 'Inclusion and exclusion criteria and the PRISMA-style screening with dual reviewers.', 'Data extraction fields and software.', 'Indicators and laws: Price\u2019s law of exponential growth (R\u00b2), Lotka\u2019s law, author h-index, Bradford zones, Zipf\u2019s law for keywords, citations normalised by years since publication, network thresholds and clustering parameters, and the forecasting model with its interval.', 'Improvement on both exemplars: justify the single-database choice or, better, report coverage across OpenAlex / PubMed; never call the study a scoping review unless scoping methods (charting) were applied.'],
+        results: ['Evolution of documents with the peak and phases of growth (e.g. sporadic, sustained growth, recent change), plus the projection with its interval.', 'Subject categories when available.', 'Authors: most prolific with their documents and share, local h-index, and co-authorship clusters with their temporal overlay.', 'Institutions and countries: documents and citations, link strength, collaboration clusters; flag institutions with few but highly cited documents.', 'Journals.', 'Keywords: number, mean per document, most frequent, co-occurrence clusters and the temporal shift of terms.', 'References: most cited raw and normalised by years since publication, and the caveat that normalisation can favour recent papers.'],
+        discussion: ['Main findings restated in one paragraph.', 'Interpret growth (technology, access, measurement advances) and the paradigm shift visible in keywords.', 'Explain discrepancies between productivity and impact (few, highly cited documents vs many, recently cited ones).', 'Implications for practice and for researchers (which journals, which collaborations, which gaps).', 'Research hotspots derived from the clusters as a roadmap.', 'Limitations: database coverage, language, keyword dependence of searches, normalisation bias.'],
+        conclusion: ['Two to four sentences on the evolution, the leading contributors and the direction of future research.'] },
+      tables: ['Most prolific authors with documents, share and local h-index', 'Institutions with documents and citations', 'Countries with documents and share', 'Keyword occurrence and link strength', 'Most cited references, raw and normalised', 'Growth model (Price\u2019s law)'],
+      figures: ['Evolution of documents per year with projection', 'Co-authorship network', 'Institution network', 'Country network (and temporal overlay)', 'Keyword co-occurrence network (and temporal overlay)'], reviewerChecks: ['prior'] },
+    bslr: { label: 'Benchmark B-SLR (Morais et al. 2024 scoping + bibliometric) — dimodifikasi', short: 'Acuan peneliti: seleksi PRISMA + bibliometrik + tabel studi',
+      exemplar: 'Morais et al., 2024, Front. Sports Act. Living 6:1413182, doi 10.3389/fspor.2024.1413182', methods: ['bslr'], benchmark: true,
+      abstract: 'Unstructured abstract of about 200 words: aim, guideline, database and window, records screened and works retained, growth trend, leading countries and author clusters, and the projection.',
+      sections: {
+        bg: ['Explain why the topic matters and why observational or real-world data add value beyond laboratory studies.', 'Contrast traditional reviews (synthesis of findings) with bibliometric reviews (structure of the field) and argue for combining them.', 'State the aim and what readers will learn.'],
+        methods: ['Data source and justification; two search strategies when nomenclature varies.', 'Numbered inclusion and exclusion criteria.', 'Two-round independent screening (title/abstract, then full text) with a third reviewer for disputes, and counts.', 'A table of every included work with its key characteristics (population, level, setting, outcome).', 'Bibliometric tools, normalised citations and forecasting method.', 'Thematic synthesis per cluster (B-SLR): read the core works of each cluster and synthesise them (improvement: the exemplar mapped clusters without synthesising their content).'],
+        results: ['Progression of publications and citations by year with phases and projection.', 'Subject categories, countries, journals, authors and keywords as in a bibliometric study.', 'For each thematic cluster: the core works, what they found, and how the cluster evolved.'],
+        discussion: ['Explain growth through technological and methodological change.', 'Interpret clusters as research hotspots and link them to practice.', 'Make the keyword lesson explicit for authors (findability).', 'Limitations and the agenda for each cluster.'],
+        conclusion: ['Summarise evolution, leading contributors, the cluster-level agenda, and the projection.'] },
+      tables: ['Summary of all included works', 'Top countries, journals and authors', 'Keyword link strength and occurrences', 'Most cited works (normalised)'],
+      figures: ['PRISMA-style flow diagram', 'Publications and citations per year with projection', 'Collaboration and keyword maps with timeline'], reviewerChecks: ['prior'] },
+    conceptual: { label: 'Benchmark Konseptual (Fernandes & Goethel 2026, Applied Sciences) — dimodifikasi', short: 'Acuan peneliti: hierarki klaim + kerangka konseptual',
+      exemplar: 'Fernandes & Goethel, 2026, Applied Sciences 16:9261, doi 10.3390/app16189261', methods: ['conceptual'], benchmark: true,
+      abstract: 'Unstructured abstract of about 200 words: the fragmentation problem, the review type and search transparency (databases, last search date), the organising dimensions, what is well established versus weak, and the central conceptual contribution stated as a distinction or framework.',
+      sections: {
+        bg: ['Define the phenomenon from first principles and why it is hard to measure or reason about.', 'Show that the problem is not a shortage of data but the conversion of heterogeneous evidence into defensible interpretation.', 'Define the key terms precisely and distinguish neighbouring concepts (e.g. explainability vs mechanistic interpretability).', 'Position against earlier reviews and state the central position of the paper in one sentence.'],
+        methods: ['Justify the review type (why not a systematic review), report databases, search strings, the last search date, inclusion priorities and exclusions, and how many sources were retained.', 'State plainly what the approach cannot claim (no exhaustive retrieval, no formal risk-of-bias grading).'],
+        results: ['Foundations: what a model or theory must explain, separating description, association and inference.', 'Evidence organised by domain (modality / approach), each with contribution, limitation and the validity of its outputs, summarised in a table.', 'A hierarchy of claims: levels of evidential strength from association to validated intervention, and where current work sits.'],
+        discussion: ['Distinguish the competing concepts with a concrete worked example.', 'Validation and generalisability requirements, with minimum reporting recommendations as a table.', 'Translation to practice: what practitioners need, timing, individual baselines, human judgement.', 'Prioritised research gaps as a roadmap table (limitation → required development → evaluation endpoint).', 'Explicit limitations of the narrative approach.'],
+        conclusion: ['State what is established, what is prospective, the shift the field needs, and the conceptual framework as a structuring device that is not yet validated.'] },
+      tables: ['Application domains: task, contribution, limitation, examples', 'Minimum reporting elements', 'Priority roadmap: limitation, required development, evaluation endpoint'],
+      figures: ['Conceptual framework from data to decision'], reviewerChecks: ['prior', 'causal'] },
+    narrative: { label: 'Benchmark Naratif (Wei et al. 2014 Annual Review + Fernandes 2026) — dimodifikasi', short: 'Acuan peneliti: naratif historis-konseptual + summary points',
+      exemplar: 'Wei, Mark & Hutchison, 2014, Annual Review of Fluid Mechanics 46:547–565, doi 10.1146/annurev-fluid-011212-140658; Fernandes & Goethel, 2026, Applied Sciences 16:9261', methods: ['narrative'], benchmark: true, keyPoints: true,
+      abstract: 'Unstructured abstract of 120–180 words that frames why the topic is uniquely complex, what the review organises (historical and methodological progression) and what readers gain.',
+      sections: {
+        bg: ['Open with a vivid, concrete case that shows why small differences matter, drawn only from the evidence pack.', 'State the complexity of the topic and the objective of the review.', 'Define the key terms the reader needs (a short glossary or defined terms in the margin style of Annual Reviews).'],
+        methods: ['Even for a narrative review, report the search sources, dates and selection logic transparently (SANRA item 3; improvement on the historical exemplar, which gave none).'],
+        results: ['Organise the literature chronologically and by method (observation → computation → experiment), showing how each advance changed what could be known.', 'For each era or approach: key works, what they established, and what remained unresolved.', 'Use a simple quantitative worked example when the pack supports it, to test a popular belief.', 'Use illustrative case data only from the pack.'],
+        discussion: ['Next steps: the next great challenge and the measurement it requires.', 'Practical implications for practitioners, separated from speculation.'],
+        conclusion: ['A closing paragraph followed by "Summary points": three to five numbered, single-idea take-home statements, each traceable to the evidence pack.'] },
+      tables: ['Chronology of key approaches and what each established (optional)'], figures: ['Conceptual figure or schematic (optional)'], reviewerChecks: ['prior'] },
+  };
+  /** Benchmark blueprint for the method, enriched with up to three moves per section learnt from highly cited
+      published articles of the same method and topic (automatic ATM), so the researcher's references set the frame and
+      the world literature refines it. */
+  function mergeBP(bench, auto) {
+    if (!auto || !auto.sections) return bench;
+    const sec = {}; for (const role of ['bg', 'methods', 'results', 'discussion', 'conclusion']) { const base = (bench.sections || {})[role] || [], extra = ((auto.sections || {})[role] || []).filter((m) => !base.some((b) => b.slice(0, 40).toLowerCase() === String(m).slice(0, 40).toLowerCase())).slice(0, 3); sec[role] = [...base, ...extra]; }
+    return { ...bench, sections: sec, tables: [...new Set([...(bench.tables || []), ...(auto.tables || [])])].slice(0, 8), exemplar: `${bench.exemplar}; refined with ${auto.short || 'published exemplars'} (${auto.exemplar || ''})`, mergedAuto: true };
+  }
   function blueprintFor(P) {
     if (!P) return null;
     if (P.blueprint === 'none') return null;
     if (P.blueprint === 'custom' && P.blueprintCustom) return P.blueprintCustom;
     if (P.blueprint && BLUEPRINTS[P.blueprint]) return BLUEPRINTS[P.blueprint];
+    if (P.blueprint === 'auto_only' && P.autoBlueprint && P.autoBlueprint.sections) return P.autoBlueprint;
+    if (BENCH[P.method] && P.blueprint !== 'legacy') return mergeBP(BENCH[P.method], P.autoBlueprint); // v10: the researcher's benchmark for this method, refined by automatic ATM
     if (P.autoBlueprint && P.autoBlueprint.sections) return P.autoBlueprint; // v9.5: ATM from published exemplars of this topic and method
-    if (!['slr', 'meta', 'scoping'].includes(P.method)) return null; // bibliometric, B-SLR, narrative and conceptual engines carry their own structure
+    if (!['slr', 'meta', 'scoping'].includes(P.method)) return null;
     const t = `${P.topic || ''} ${P.notes || ''}`;
     if (BLUEPRINTS.tech_methods.fits.test(t) && BLUEPRINTS.tech_methods.methods.includes(P.method)) return BLUEPRINTS.tech_methods;
     if (BLUEPRINTS.bes_risk.fits.test(t) && BLUEPRINTS.bes_risk.methods.includes(P.method)) return BLUEPRINTS.bes_risk;
@@ -4933,7 +5213,7 @@ CITED FINDINGS: ${JSON.stringify([...new Set(items.flatMap((x) => x.builds_on ||
     if (P && P.authorVoice && ['bg', 'discussion', 'conclusion'].includes(role)) out += `AUTHORS' OWN PERSPECTIVE (from the researcher; use it only to interpret and to frame practical implications, written as the authors' view, never as evidence and never with numbers that are not in the pack):\n${String(P.authorVoice).slice(0, 1500)}\n`;
     if (!bp) return out;
     const moves = (bp.sections || {})[role] || [];
-    out += `ARTICLE BLUEPRINT — structure modelled on ${bp.auto ? 'highly cited published international articles of the same method and topic' : 'a published exemplar'} (${bp.exemplar || bp.label}). Follow the ARCHITECTURE only; never reuse their wording, findings or numbers, and include a move only when the evidence pack supports it${bp.auto ? '. Where this blueprint and the reporting standard of the method differ, the reporting standard wins' : ''}:\n` + moves.map((m, i) => `${i + 1}. ${m}`).join('\n') + '\n';
+    out += `ARTICLE BLUEPRINT — structure modelled on ${bp.benchmark ? `the researcher's benchmark article(s)${bp.mergedAuto ? ' refined with highly cited published articles of the same method and topic' : ''}` : bp.auto ? 'highly cited published international articles of the same method and topic' : 'a published exemplar'} (${bp.exemplar || bp.label}). The moves already include the improvements over the exemplars' weaknesses; apply them. Follow the ARCHITECTURE only; never reuse their wording, findings or numbers, and include a move only when the evidence pack supports it${bp.auto ? '. Where this blueprint and the reporting standard of the method differ, the reporting standard wins' : ''}:\n` + moves.map((m, i) => `${i + 1}. ${m}`).join('\n') + '\n';
     if (role === 'results' && (bp.tables || []).length) out += `Expected exhibits for this article type (refer to the existing exhibits that correspond; do not invent tables): ${bp.tables.join('; ')}.\n`;
     return out;
   }
@@ -5006,7 +5286,7 @@ ${ex}`;
     (P.events = P.events || []).push({ t: Date.now(), level: 'info', msg: `ATM otomatis siap: ${P.autoBlueprint.short}. Acuan: ${cite}.` });
     if (svc && svc.save) await svc.save(P);
   }
-  A.autoATM = autoATM;
+  A.autoATM = autoATM; A.BENCH = BENCH; A.blueprintFor = A.blueprintFor || blueprintFor;
   function abstractDirective(P) { const bp = blueprintFor(P); return bp && bp.abstract ? `ABSTRACT FORMAT (from the article blueprint): ${bp.abstract}\n` : ''; }
 
   // ------------------------------------------------------------------ deterministic style clean-up (logged, undoable via the audit list)
@@ -5953,7 +6233,7 @@ ${ex}`;
         </details>
         <div class="notice" style="margin-top:14px;padding:12px 14px">
           <label class="f" for="bp" style="font-size:14px">Model artikel (pola ATM dari artikel kelas dunia)</label>
-          <select id="bp"><option value="">Otomatis — ATM dari artikel internasional terbit (disarankan)</option>${Object.entries(A.BLUEPRINTS || {}).map(([k, b]) => `<option value="${k}">${esc(b.label)} — ${esc(b.short)}</option>`).join('')}<option value="custom">Dari PDF artikel acuan saya…</option><option value="none">Tanpa pola khusus</option></select>
+          <select id="bp"><option value="">Otomatis — 7 artikel acuan Anda per metode + ATM artikel terbit (disarankan)</option><option value="auto_only">Hanya ATM dari artikel terbit sejenis</option>${Object.entries(A.BLUEPRINTS || {}).map(([k, b]) => `<option value="${k}">${esc(b.label)} — ${esc(b.short)}</option>`).join('')}<option value="custom">Dari PDF artikel acuan saya…</option><option value="none">Tanpa pola khusus</option></select>
           <div id="bp-pdf" hidden style="margin-top:8px"><input type="file" id="bpfile" accept="application/pdf"><p style="font-size:12.5px;color:var(--mute);margin:6px 0 0">Studio mempelajari <b>struktur</b> artikel acuan (urutan bagian, langkah argumen, tabel/gambar). Kalimatnya tidak disalin.</p><p id="bp-msg" style="font-size:13px;margin:6px 0 0"></p></div>
           <p id="bp-info" style="font-size:12.5px;color:var(--mute);margin:6px 0 0"></p>
           <label class="f" for="voice" style="font-size:14px;margin-top:10px">Sudut pandang &amp; pengalaman Anda <small style="font-weight:400;color:var(--mute)">(opsional — membuat Pembahasan dan Implikasi berisi pemikiran Anda sendiri)</small></label>
@@ -5989,7 +6269,7 @@ ${ex}`;
         out.innerHTML = `<div class="notice" style="margin-top:8px;font-size:14px"><b>Rekomendasi: ${esc(lab(r.recommended))}</b> (sudah dipilih; ubah bila tidak setuju). ${esc(r.why)}<br><b>Data yang dibutuhkan:</b> ${esc(r.data_needed)} <b>Risiko:</b> ${esc(r.risks)} <b>Kelayakan:</b> ${esc(r.feasibility)}
           <ul style="margin:6px 0 0">${(r.alternatives || []).filter((x) => A.METHODS[x.method]).map((x) => `<li>${esc(lab(x.method))}: ${esc(x.why_not)}</li>`).join('')}</ul><small style="color:var(--mute)">Kebaruan belum diperiksa; pemeriksaan review terdahulu dilakukan saat protokol disusun.</small></div>`; }
       catch (e) { out.innerHTML = `<p class="s-failed" style="font-size:14px">Rekomendasi tidak tersedia: ${esc((e && e.message) || e)}. Anda tetap dapat memilih metode sendiri.</p>`; } });
-    const bpInfo = () => { const k = $('#bp').value, b = (A.BLUEPRINTS || {})[k]; $('#bp-pdf').hidden = k !== 'custom'; $('#bp-info').textContent = b ? `Acuan: ${b.exemplar}. Abstrak: ${b.abstract}` : k === 'custom' ? '' : 'Otomatis: sebelum menulis, studio mengamati artikel internasional terbit paling banyak disitasi dengan metode & topik serupa (OpenAlex, struktur full-text dari Europe PMC), lalu meniru strukturnya saja — bukan kalimat atau temuannya. Bila acuan sejenis kurang, dipakai pola bawaan McKenzie 2023 / Mooney 2016 / Nicol 2022.'; };
+    const bpInfo = () => { const k = $('#bp').value, b = (A.BLUEPRINTS || {})[k]; $('#bp-pdf').hidden = k !== 'custom'; $('#bp-info').textContent = b ? `Acuan: ${b.exemplar}. Abstrak: ${b.abstract}` : k === 'custom' ? '' : 'Otomatis: setiap metode memakai pola dari artikel acuan Anda (SLR: Patil 2026; Scoping: Simoes 2026; Meta: Wang 2025; Bibliometrik: Venâncio 2025 + Morais 2024; B-SLR: Morais 2024; Konseptual: Fernandes 2026; Naratif: Wei 2014) yang sudah diperbaiki kelemahannya, lalu diperkaya dengan struktur artikel internasional terbit paling banyak disitasi dengan metode & topik serupa. Hanya struktur yang ditiru — bukan kalimat atau temuan.'; };
     $('#bp').addEventListener('change', bpInfo); bpInfo();
     $('#bpfile').addEventListener('change', async (e) => { const f = e.target.files[0]; S.bpCustom = null; if (!f) return; const msg = $('#bp-msg'); msg.className = ''; msg.textContent = 'Membaca dan mempelajari struktur artikel acuan…';
       try { const bp = await A.blueprintFromPdf(f, svc); S.bpCustom = bp; msg.className = 's-done'; msg.textContent = `Siap: ${bp.outline.length} judul bagian terdeteksi${bp.source === 'ai+outline' ? ' dan langkah argumen tiap bagian dipetakan' : ' (AI tidak tersedia; dipakai urutan judul saja)'}.`; }
