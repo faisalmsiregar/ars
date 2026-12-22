@@ -150,7 +150,7 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
 </head>
 <body>
 <header class="top"><div class="wrap">
-  <a class="brand" href="#home">Autonomous Research <span>Studio</span><small>v10.0</small></a>
+  <a class="brand" href="#home">Autonomous Research <span>Studio</span><small>v10.1</small></a>
   <nav aria-label="Navigasi utama">
     <a href="#home" data-nav="home">Beranda</a>
     <a href="#articles" data-nav="articles">Artikel Saya</a>
@@ -1325,6 +1325,7 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
       else if (b.t === 'h1') body += para(runs(b.text), '<w:pStyle w:val="Heading1"/>');
       else if (b.t === 'h2') body += para(runs(b.text), '<w:pStyle w:val="Heading2"/>');
       else if (b.t === 'abstract') body += para(`<w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">${x(b.label ? b.label + ': ' : '')}</w:t></w:r>${runs(b.text)}`, '<w:jc w:val="both"/>');
+      else if (b.t === 'p' && b.li) body += para(runs((b.li === 'bullet' ? '•\u00a0\u00a0' : '') + b.text), '<w:jc w:val="left"/><w:spacing w:after="60"/><w:ind w:left="567" w:hanging="283"/>');
       else if (b.t === 'p') body += para(runs(b.text), `<w:jc w:val="${b.align || 'both'}"/>${b.noIndent ? '' : '<w:ind w:firstLine="425"/>'}`);
       else if (b.t === 'ref') body += para(runs(b.text), '<w:pStyle w:val="Bibliography"/>');
       else if (b.t === 'pagebreak') body += '<w:p><w:r><w:br w:type="page"/></w:r></w:p>';
@@ -1432,6 +1433,7 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
       else if (b.t === 'h1') { ensure(60); para(b.text, { f: 'B', size: 13, before: 10, after: 4 }); }
       else if (b.t === 'h2') { ensure(50); para(b.text, { f: 'B', size: 11.5, before: 6, after: 3 }); }
       else if (b.t === 'abstract') para(b.text, { label: b.label, after: 4 });
+      else if (b.t === 'p' && b.li) para((b.li === 'bullet' ? '• ' : '') + b.text, { indent: 14, after: 3 });
       else if (b.t === 'p') para(b.text, { indent: b.noIndent ? 0 : 18, after: 5 });
       else if (b.t === 'ref') para(b.text, { size: 10, after: 3, lead: 1.35, hang: 18 });
       else if (b.t === 'table') { tabN++; ensure(70); para(`${L.table} ${tabN}. ${b.caption}`, { f: 'B', size: 10, after: 4, lead: 1.3 });
@@ -1494,13 +1496,13 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
   // ------------------------------------------------------------------ method registry
   const METHODS = {
     slr: { label: 'Systematic Literature Review', short: 'SLR', guide: 'PRISMA 2020', target: [5800, 8200],
-      steps: ['plan', 'gate', 'search', 'dedupe', 'screen', 'fulltext', 'extract', 'analyze', 'write', 'audit'],
+      steps: ['plan', 'gate', 'search', 'dedupe', 'screen', 'snowball', 'fulltext', 'extract', 'analyze', 'write', 'audit'],
       blurb: 'Menjawab pertanyaan spesifik dari studi primer: skrining, ekstraksi, appraisal sesuai desain (RoB 2, ROBINS-I, JBI, CASP, MMAT), sintesis terlacak.' },
     scoping: { label: 'Scoping Review', short: 'Scoping', guide: 'PRISMA-ScR / JBI', target: [5500, 7800],
-      steps: ['plan', 'gate', 'search', 'dedupe', 'screen', 'fulltext', 'extract', 'analyze', 'write', 'audit'],
+      steps: ['plan', 'gate', 'search', 'dedupe', 'screen', 'snowball', 'fulltext', 'extract', 'analyze', 'write', 'audit'],
       blurb: 'Memetakan luas dan jenis bukti (PCC), charting data, dan celah penelitian.' },
     meta: { label: 'Meta-analysis', short: 'Meta-analisis', guide: 'PRISMA 2020 + Cochrane', target: [5500, 7800],
-      steps: ['plan', 'gate', 'search', 'dedupe', 'screen', 'fulltext', 'extract', 'analyze', 'write', 'audit'],
+      steps: ['plan', 'gate', 'search', 'dedupe', 'screen', 'snowball', 'fulltext', 'extract', 'analyze', 'write', 'audit'],
       blurb: 'Mengekstrak data effect size terverifikasi, model random-effects REML, forest plot, heterogenitas.' },
     bibliometric: { label: 'Bibliometric Analysis', short: 'Bibliometrik', guide: 'Analisis kinerja + pemetaan sains', target: [5200, 7500],
       steps: ['plan', 'pilot', 'gate', 'collect', 'dedupe', 'screen', 'enrich', 'code', 'analyze', 'write', 'audit'],
@@ -1511,7 +1513,7 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
       blurb: 'Masalah teoretis → orientasi teori → penelusuran konsep & teori → seleksi relevansi konseptual → pembacaan kritis → matriks konseptual → analisis teoretis kritis → kerangka & proposisi. Tanpa PRISMA dan tanpa appraisal risiko bias.' },
   };
   const STEP_LABEL = { code: 'Koding isi studi', pilot: 'Uji query (presisi & recall)', plan: 'Menyusun protokol', gate: 'Persetujuan protokol', search: 'Pencarian database', collect: 'Mengumpulkan data bibliometrik',
-    dedupe: 'Deduplikasi', screen: 'Skrining judul/abstrak', enrich: 'Pengayaan metadata & referensi', fulltext: 'Mengambil full-text', extract: 'Ekstraksi & appraisal',
+    dedupe: 'Deduplikasi', screen: 'Skrining judul/abstrak', snowball: 'Penelusuran sitasi (referensi & pengutip)', enrich: 'Pengayaan metadata & referensi', fulltext: 'Mengambil full-text', extract: 'Ekstraksi & appraisal',
     analyze: 'Analisis', write: 'Menulis naskah', audit: 'Audit mutu' };
 
   class StepError extends Error { constructor(code, msg, o = {}) { super(msg); Object.assign(this, { code, retryable: !!o.retryable, user: !!o.user, wait: o.wait }); } }
@@ -1694,8 +1696,8 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
       `Return ONLY JSON with these fields:\n{"title": working manuscript title (English, specific, no colon-free hype),\n"question": the review question,\n${extra}\n${extra2}` +
       `"method_fit": {"fit": "good"|"questionable"|"poor" (does a ${m.label} suit this topic and question?), "reason": one sentence, "better_alternative": null or one of "Systematic Literature Review","Scoping Review","Bibliometric Analysis","Meta-analysis","Conceptual / Theoretical Review"},\n` +
       `"inclusion": [criteria], "exclusion": [criteria], "years_from": int, "years_to": int,\n` +
-      `"openalex_query": a PRECISE Boolean query for OpenAlex title/abstract search: 2-3 concept groups joined by AND (core topic phrases AND setting/population), synonyms joined by OR inside parentheses (max 5 per group), phrases in double quotes; never a single broad word such as drowning, children, intervention or education alone; add NOT terms for confusable literatures; no field tags, no wildcards,\n` +
-      `"pubmed_query": PubMed query using [tiab] and MeSH terms if the topic is biomedical/health/sport-medicine, otherwise null,\n"biomedical": boolean,\n` +
+      `"openalex_query": a SENSITIVE but specific Boolean query for OpenAlex title/abstract search, built like the search of a published review: one concept group for the population/setting AND one for the core concept/intervention (add a third group only when these two are not specific to the topic); NEVER add a group that lists outcomes, sub-domains or applications (it silently removes relevant studies); synonyms, spelling variants and abbreviations joined by OR inside parentheses (up to 8 per group), phrases in double quotes; never a single broad word such as drowning, children, intervention or education alone as a whole group; NOT terms only for clearly confusable literatures; no field tags, no wildcards,\n` +
+      `"pubmed_query": the same concept groups as a PubMed query using [tiab] and MeSH terms; ALWAYS provide it when the topic touches health, sport, exercise, physical education, motor behaviour or physiology (these fields are indexed in MEDLINE); null only for topics wholly outside these fields,\n"biomedical": boolean,\n` +
       `"keywords": [5-6 manuscript keywords],\n"rationale": 2-3 sentences on why this question matters (no statistics)}\nBe precise. Do not invent data.`;
     const p = await askJSON(svc, prompt, 'default', (v) => (!v.openalex_query ? 'missing openalex_query' : !v.question ? 'missing question' : !(v.inclusion || []).length && P.method !== 'bibliometric' ? 'missing inclusion' : null));
     p.years_from = +p.years_from || 2000; p.years_to = +p.years_to || new Date().getFullYear() - 1;
@@ -1740,12 +1742,32 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
   STEPS.search = async (P, svc) => {
     const pr = P.protocol, recs = [], logS = [], diag = [];
     const types = P.method === 'conceptual' ? ['article', 'review', 'book-chapter', 'book'] : ['article', 'review'];
-    const pages = P.method === 'conceptual' ? 2 : 4;
+    const review = ['slr', 'scoping', 'meta', 'narrative'].includes(P.method);
+    // v10.1: retrieval is not limited to the first 200 hits; yield is checked so an over-restrictive query is widened before screening
+    const CAP = review ? 600 : 200, MIN = { scoping: 80, slr: 60, meta: 40, narrative: 60 }[P.method] || 0;
+    let pages = P.method === 'conceptual' ? 2 : 4;
+    pr.searchHistory = pr.searchHistory || [];
+    if (review) {
+      const pv = await oaSearch(svc, { query: pr.openalex_query, search_in: 'title_and_abstract', from_year: pr.years_from, to_year: pr.years_to, types, limit: 1 });
+      const hits = +pv.total_results || 0, tries = pr.searchHistory.filter((h) => h.action !== 'kept').length;
+      if (tries < 2 && (hits < MIN || hits > 2500)) {
+        const wide = hits < MIN;
+        const b = await askJSON(svc, `You are an information specialist refining the search for a ${METHODS[P.method].label}.\nQuestion: ${pr.question}\nCurrent OpenAlex Boolean query (title/abstract): ${pr.openalex_query}\nIt returned ${hits} records for ${pr.years_from}-${pr.years_to}; a ${METHODS[P.method].label} on this question normally screens ${MIN}-2500 records.\n${wide ? 'The query is too RESTRICTIVE. Widen it the way published reviews do: keep one group for the population/setting and one for the core concept, REMOVE any group that lists outcomes, sub-domains or applications, add synonyms, spelling variants and abbreviations to each remaining group, and drop NOT terms that are not clearly needed.' : 'The query is too BROAD. Make it more specific: replace generic words with topic-specific phrases or add one concept group that the question requires; do not add outcome lists.'}\nReturn ONLY JSON {"openalex_query": new Boolean query (same syntax rules: phrases in double quotes, OR inside parentheses, AND between groups, no field tags, no wildcards), "pubmed_query": the same groups for PubMed with [tiab] and MeSH, or null, "change": one sentence describing what was changed and why}`, 'default', (v) => (v.openalex_query && v.openalex_query !== pr.openalex_query ? null : 'missing or unchanged openalex_query'));
+        pr.searchHistory.push({ query: pr.openalex_query, hits, action: wide ? 'widened' : 'narrowed', change: b.change || null, date: new Date().toISOString().slice(0, 10) });
+        pr.openalex_query = b.openalex_query; if (b.pubmed_query) pr.pubmed_query = b.pubmed_query;
+        log(P, `Query ${wide ? 'terlalu sempit' : 'terlalu luas'} (${hits} hasil); disesuaikan otomatis: ${b.change || ''}`, 'warn');
+        throw new StepError('BROADENED', 'Query disesuaikan; mencari ulang.', { retryable: true, wait: 500 });
+      }
+      const last = pr.searchHistory[pr.searchHistory.length - 1];
+      if (!(last && last.action === 'kept' && last.query === pr.openalex_query)) pr.searchHistory.push({ query: pr.openalex_query, hits, action: 'kept', date: new Date().toISOString().slice(0, 10) });
+      pages = Math.max(1, Math.min(Math.ceil(CAP / 50), Math.ceil(hits / 50)));
+    }
     let oaOK = false;
     try {
       for (let page = 1; page <= pages; page++) {
-        const r = await oaSearch(svc, { query: pr.openalex_query, from_year: pr.years_from, to_year: pr.years_to, types, limit: 50, page });
-        if (page === 1) logS.push({ db: 'OpenAlex', query: pr.openalex_query, total: r.total_results, retrieved: 0, oql: r.oql, url: r.reproduce_url, date: new Date().toISOString().slice(0, 10) });
+        if (page > 1) prog(P, page - 1, pages, 'halaman OpenAlex');
+        const r = await oaSearch(svc, { query: pr.openalex_query, ...(review ? { search_in: 'title_and_abstract' } : {}), from_year: pr.years_from, to_year: pr.years_to, types, limit: 50, page });
+        if (page === 1) logS.push({ db: 'OpenAlex', query: pr.openalex_query, total: r.total_results, retrieved: 0, oql: r.oql, url: r.reproduce_url, date: new Date().toISOString().slice(0, 10), ...(review ? { fields: 'title and abstract', search_development: pr.searchHistory } : {}) });
         recs.push(...r.results.map(A.fromOpenAlex)); logS[0].retrieved = recs.length;
         if (!r.next_page) break;
       }
@@ -1755,10 +1777,13 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
       }
       oaOK = true;
     } catch (e) { const d = classify(e); diag.push('OpenAlex: ' + d.msg); if (d.user) throw e; }
-    if (pr.pubmed_query && (pr.biomedical || !oaOK)) {
+    if (!pr.pubmed_query && review) pr.pubmed_query = pr.openalex_query; // PubMed accepts the same quoted-phrase Boolean syntax
+    if (pr.pubmed_query && (pr.biomedical || !oaOK || review)) {
       try {
-        const s = await svc.pm.search({ query: pr.pubmed_query, max_results: 120, date_from: String(pr.years_from), date_to: String(pr.years_to) });
-        const ids = (s && s.pmids) || [], arts = [];
+        let s = null; const ids = [], arts = [];
+        for (let start = 0; start < (review ? 500 : 120); start += review ? 200 : 120) { // v10.1: all PubMed hits up to 500, not the first 120
+          const r = await svc.pm.search({ query: pr.pubmed_query, max_results: review ? 200 : 120, retstart: start, date_from: String(pr.years_from), date_to: String(pr.years_to) });
+          s = s || r; ids.push(...((r && r.pmids) || [])); if (!((r && r.pmids) || []).length || ids.length >= (+r.total_count || 0) || !review) break; }
         for (const c of chunk(ids, 40)) { const m = await svc.pm.meta({ pmids: c }); arts.push(...((m && m.articles) || [])); }
         recs.push(...arts.map(A.fromPubMed));
         logS.push({ db: 'PubMed', query: pr.pubmed_query, total: s.total_count, retrieved: arts.length, translation: trim(s.query_translation, 600), date: new Date().toISOString().slice(0, 10) });
@@ -1768,13 +1793,15 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
     if (A.providers && A.providers.crossref) {
       try {
         const cr = await A.providers.crossref.search({ query: pr.openalex_query.replace(/[()"]/g, ' ').replace(/\b(AND|OR|NOT)\b/g, ' '), from_year: pr.years_from, to_year: pr.years_to, limit: 40 });
-        if (cr.results.length) { recs.push(...cr.results); logS.push({ db: 'Crossref', query: pr.openalex_query, total: cr.total_results, retrieved: cr.results.length, url: cr.url, date: new Date().toISOString().slice(0, 10) }); }
+        if (cr.results.length) { recs.push(...cr.results); logS.push({ db: 'Crossref', query: pr.openalex_query, total: cr.results.length, retrieved: cr.results.length, url: cr.url, date: new Date().toISOString().slice(0, 10), note: `free-text relevance search (Crossref has no Boolean title/abstract search): the ${cr.results.length} most relevant records were screened as a supplementary source` }); }
       } catch (e) { diag.push('Crossref: ' + classify(e).msg); }
     }
     if (A.providers && A.providers.epmc) {
       try {
-        const ep = await A.providers.epmc.search({ query: pr.pubmed_query || pr.openalex_query, from_year: pr.years_from, to_year: pr.years_to, limit: 40 });
-        if (ep.results.length) { recs.push(...ep.results); logS.push({ db: 'Europe PMC', query: pr.pubmed_query || pr.openalex_query, total: ep.total_results, retrieved: ep.results.length, url: ep.url, date: new Date().toISOString().slice(0, 10) }); }
+        // v10.1: Europe PMC searched on title, abstract and keywords (not full text) with the same Boolean groups, all hits up to 500
+        const q = A.providers.epmc.fieldQuery(pr.openalex_query); let ep = null, got = [], cursor = '*';
+        for (let i = 0; i < (review ? 5 : 1); i++) { const r = await A.providers.epmc.search({ query: q, from_year: pr.years_from, to_year: pr.years_to, limit: review ? 100 : 40, cursor }); ep = ep || r; got.push(...r.results); if (!r.next || r.next === cursor || got.length >= r.total_results) break; cursor = r.next; }
+        if (got.length) { recs.push(...got); logS.push({ db: 'Europe PMC', query: q, total: ep.total_results, retrieved: got.length, url: ep.url, date: new Date().toISOString().slice(0, 10), fields: 'title, abstract, keywords' }); }
       } catch (e) { diag.push('Europe PMC: ' + classify(e).msg); }
     }
     if (A.providers && A.providers.eric) {
@@ -1889,8 +1916,62 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
 
   const candidates = (P) => (P.screen ? (P.studies || []).filter((s) => P.screen[s.id] && P.screen[s.id].dec !== 'exclude') : []);
 
+  /** v10.1 Citation searching (TARCiS): backward (reference lists) and forward (citing works) from every record still eligible after
+   *  screening, restricted to works that also meet the review's Boolean search concepts and years, then screened with the same dual
+   *  procedure. Every record fetched enters the PRISMA counts (identified → duplicates → screened). One iteration, recorded. */
+  const wIdOf = (s) => { for (const x of s.sources || [s.sid]) { const m = String(x || '').match(/\bW\d{5,}\b/); if (m) return m[0]; } return null; };
+  A.wIdOf = wIdOf;
+  STEPS.snowball = async (P, svc, upd) => {
+    if (P.snowball && P.snowball.done) return;
+    if (P.steps && P.steps.fulltext && P.steps.fulltext.state === 'done') { log(P, 'Penelusuran sitasi dilewati: proyek ini sudah melewati tahap full-text.', 'warn'); return; }
+    const pr = P.protocol, seeds = candidates(P);
+    if (!seeds.length) return;
+    const ids = new Set(seeds.map(wIdOf).filter(Boolean));
+    for (const c of chunk(seeds.filter((s) => !wIdOf(s) && s.doi), 40)) {
+      try { const r = await svc.oa.search({ raw_filter: 'doi:' + c.map((s) => s.doi).join('|'), limit: 50 }); for (const w of r.results || []) { const m = String(w.id || '').match(/W\d+/); if (m) ids.add(m[0]); } }
+      catch (e) { if (classify(e).user) throw e; }
+    }
+    const W = [...ids].slice(0, 120), got = [], dirs = {};
+    const base = { query: pr.openalex_query, search_in: 'title_and_abstract', from_year: pr.years_from, to_year: pr.years_to, types: ['article', 'review'] };
+    let step = 0; const totalSteps = 2 * Math.ceil(W.length / 40);
+    for (const [dir, f] of [['backward', 'cited_by'], ['forward', 'cites']]) {
+      let linked = 0, matched = 0, n = 0;
+      for (const c of chunk(W, 40)) { prog(P, step++, totalSteps, 'kelompok sitasi'); upd();
+        try {
+          const all = await svc.oa.search({ raw_filter: `${f}:${c.join('|')}`, limit: 1 }); linked += +all.total_results || 0;
+          for (let page = 1; page <= 4; page++) {
+            const r = await svc.oa.search({ ...base, raw_filter: `${f}:${c.join('|')}`, limit: 50, page, include_abstracts: true });
+            if (page === 1) matched += +r.total_results || 0;
+            got.push(...(r.results || []).map((w) => ({ ...A.fromOpenAlex(w), src: 'Citation searching', via: dir })));
+            n += (r.results || []).length; if (!r.next_page) break; await sleep(400);
+          }
+        } catch (e) { const d = classify(e); if (d.user) throw e; log(P, `Penelusuran sitasi (${dir}): ${d.msg}`, 'warn'); }
+      }
+      dirs[dir] = { linked_works: linked, meeting_search_concepts: matched, retrieved: n };
+    }
+    const nt = (t) => String(t || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+    const seenD = new Set(P.studies.map((x) => x.doi).filter(Boolean)), seenT = new Set(P.studies.map((x) => nt(x.title)));
+    let dup = 0; const add = [];
+    for (const r of got) { const t = nt(r.title); if (!t || (r.doi && seenD.has(r.doi)) || seenT.has(t)) { dup++; continue; } seenT.add(t); if (r.doi) seenD.add(r.doi); add.push(r); }
+    const keep = add.slice(0, 300), counted = dup + keep.length; // records beyond 300 are not counted as identified (never silently dropped after counting)
+    let next = Math.max(0, ...P.studies.map((x) => +String(x.id).replace(/\D/g, '') || 0));
+    const fresh = keep.map((r) => ({ ...r, abstract: trim(r.abstract, 2500), id: 'S' + ++next, sources: [`Citation searching:${r.sid}`], viaCitation: r.via }));
+    P.studies.push(...fresh); P.nRecords = (P.nRecords || 0) + counted;
+    P.searchLog = [...(P.searchLog || []), { db: 'Citation searching', query: `backward (reference lists) and forward (citing works) citation searching in OpenAlex from ${W.length} records eligible after screening, limited to works meeting the same Boolean search concepts and years`, total: counted, retrieved: counted, date: new Date().toISOString().slice(0, 10), directions: dirs, other_methods: true }];
+    const before = new Set(candidates(P).map((x) => x.id));
+    if (fresh.length) await STEPS.screen(P, svc, upd);
+    const newEligible = candidates(P).filter((x) => !before.has(x.id)).length;
+    P.snowball = { seeds: W.length, ...dirs, records: counted, duplicates_of_database_records: dup, new_records_screened: fresh.length, new_records_eligible: newEligible, done: true };
+    log(P, `Penelusuran sitasi: ${counted} rekaman (${dup} duplikat), ${fresh.length} rekaman baru diskrining, ${newEligible} lolos ke tahap full-text.`);
+    xlog(P, 'search', { action: 'citation searching (backward and forward) in OpenAlex from records eligible after screening, restricted to the Boolean search concepts and years, one iteration, screened with the same dual procedure', ...P.snowball });
+  };
+
   STEPS.fulltext = async (P, svc, upd) => {
     const cand = candidates(P);
+    // v10.1: Europe PMC finds open-access PMC copies that the DOI→PMCID converter misses (recent or publisher-deposited articles)
+    if (A.providers && A.providers.epmc && A.providers.epmc.pmcidForDoi) for (const s of cand.filter((x) => !x.pmcid && x.doi).slice(0, 80)) {
+      try { const id = await A.providers.epmc.pmcidForDoi(s.doi); if (id) s.pmcid = id; } catch (e) { break; } // unreachable (e.g. inside Claude): keep the PubMed route only
+    }
     const needPmc = cand.filter((s) => !s.pmcid && s.doi);
     for (const c of chunk(needPmc, 50)) {
       try {
@@ -2058,7 +2139,7 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
   async function mapDomains(svc, labels, what) {
     const uniq = [...new Set(labels.filter(Boolean))].slice(0, 200);
     if (!uniq.length) return {};
-    const r = await askJSON(svc, `Group these ${what} into at most 7 coherent domains with short academic names. Return ONLY JSON {"<label exactly as given>": "<domain>"} covering every label.\nLABELS: ${JSON.stringify(uniq)}`, 'default', (v) => (typeof v === 'object' && !Array.isArray(v) ? null : 'not an object'));
+    const r = await askJSON(svc, `Group these ${what} into at most 7 coherent domains with short academic names. Domains describe SUBJECT MATTER (what is studied); never create a domain for a type or design of source (e.g. reviews, overviews, surveys of the literature) — place a review in the domain of its topic. Return ONLY JSON {"<label exactly as given>": "<domain>"} covering every label.\nLABELS: ${JSON.stringify(uniq)}`, 'default', (v) => (typeof v === 'object' && !Array.isArray(v) ? null : 'not an object'));
     return r;
   }
   const tally = (arr) => Object.entries(arr.reduce((a, k) => ((a[k || 'Not reported'] = (a[k || 'Not reported'] || 0) + 1), a), {})).sort((a, b) => b[1] - a[1]);
@@ -2198,12 +2279,23 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
         collaboration: 'co-authorship network of all authors with density, components, clustering coefficient, degree and betweenness; international co-authorship from affiliation countries',
         science_mapping: `keyword co-occurrence (top 40 cleaned keywords, frequency >= 2; search-defining terms, place names and organisation names removed; synonyms merged) with association-strength normalisation and weighted label-propagation clustering; thematic map by Callon centrality and density; thematic evolution: ${an.evolutionRule}; co-citation of references cited by at least two eligible works`,
         lotka: { levels: an.lotka && an.lotka.levels, ks_D: an.lotka && an.lotka.ks_D, exponent: an.lotka && an.lotka.exponent }, cocitation_coverage_percent: an.cocit.coverage && an.cocit.coverage.percent }); return; }
+    await affiliationCountries(P, svc);
     const an = await analyzeEvidence(P, svc);
     if (P.method === 'meta') await analyzeMeta(P, svc, an);
     if (P.method === 'conceptual') await analyzeConceptual(P, svc, an);
     P.analysis = an; regenFigures(P);
     xlog(P, 'analyze', { action: 'synthesis', approach: P.method === 'meta' ? (an.poolable ? 'random-effects meta-analysis (REML) of verified effect sizes; DL and leave-one-out sensitivity' : 'meta-analysis not performed: fewer than three studies with verified, compatible effect data; narrative synthesis') : P.method === 'scoping' ? 'descriptive charting and evidence map' : P.method === 'conceptual' ? 'construct, definition and relationship mapping' : 'narrative synthesis with vote counting on direction of effect (SWiM), verified quotations only', included: an.k });
   };
+
+  /** v10.1: when a source does not report where the study was done, the countries of its authors' affiliations (OpenAlex) are recorded
+   *  separately and always labelled as affiliation countries, never as the study country. */
+  async function affiliationCountries(P, svc) {
+    for (const s of included(P)) { const x = P.extract[s.id]; if (!x || x.country_affiliation || (x.country && !/^(nr|not reported|null)$/i.test(x.country))) continue;
+      const w = A.wIdOf(s); if (!w) continue;
+      try { const r = await svc.oa.group({ group_by: 'country', raw_filter: 'ids.openalex:' + w, limit: 10 }); const c = (r.groups || []).map((g) => g.name || g.id).filter(Boolean); if (c.length) x.country_affiliation = c.slice(0, 4); await sleep(250); }
+      catch (e) { if (classify(e).user) throw e; }
+    }
+  }
 
   // ------------------------------------------------------------------ bibliometric
   STEPS.collect = async (P, svc, upd) => {
@@ -2315,9 +2407,9 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
 
 
   const METHOD_REFS = { // verified in OpenAlex (resolve_references, 2026-12-01)
-    slr: [['W3118615836', 'PRISMA 2020 reporting guideline'], ['W2901724277', 'Mixed Methods Appraisal Tool 2018'], ['W2990648940', 'SWiM reporting guideline'], ['W4229010617', 'OpenAlex database']],
-    scoping: [['W2891378911', 'PRISMA-ScR reporting guideline'], ['W4229010617', 'OpenAlex database']],
-    meta: [['W3118615836', 'PRISMA 2020 reporting guideline'], ['W2901724277', 'Mixed Methods Appraisal Tool 2018'], ['W2139168999', 'metafor (reference implementation for the REML/DL estimators reproduced exactly)'], ['W4229010617', 'OpenAlex database']],
+    slr: [['W3118615836', 'PRISMA 2020 reporting guideline'], ['W2901724277', 'Mixed Methods Appraisal Tool 2018'], ['W2990648940', 'SWiM reporting guideline'], ['W4396769402', 'citation searching guidance (TARCiS statement)'], ['W4229010617', 'OpenAlex database']],
+    scoping: [['W2891378911', 'PRISMA-ScR reporting guideline'], ['W2075950485', 'scoping study framework (Arksey and O\'Malley 2005)'], ['W2084154288', 'advancing scoping methodology (Levac et al. 2010)'], ['W3092419658', 'JBI updated methodological guidance for scoping reviews (Peters et al. 2020)'], ['W4295082022', 'JBI recommendations for extraction, analysis and presentation of results in scoping reviews (Pollock et al. 2023)'], ['W4396769402', 'citation searching guidance (TARCiS statement)'], ['W4229010617', 'OpenAlex database']],
+    meta: [['W3118615836', 'PRISMA 2020 reporting guideline'], ['W2901724277', 'Mixed Methods Appraisal Tool 2018'], ['W2139168999', 'metafor (reference implementation for the REML/DL estimators reproduced exactly)'], ['W4396769402', 'citation searching guidance (TARCiS statement)'], ['W4229010617', 'OpenAlex database']],
     bibliometric: [['W4389786568', 'BIBLIO reporting guideline for bibliometric reviews'], ['W3160856016', 'bibliometric analysis procedures (performance analysis and science mapping)'], ['W2755950973', 'bibliometric indicators as implemented in bibliometrix'], ['W2135455887', 'thematic map: Callon centrality and density'], ['W4229010617', 'OpenAlex database']],
     conceptual: [['W4229010617', 'OpenAlex database']],
   };
@@ -2326,7 +2418,7 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
   const GUIDE = { slr: 'PRISMA 2020', scoping: 'PRISMA-ScR', meta: 'PRISMA 2020', bibliometric: 'BIBLIO', bslr: '10-Step B-SLR (Marzi et al., 2025)', narrative: 'SANRA (Baethge et al., 2019)', conceptual: null };
   function methodsFactsOf(P) {
     return { reporting_guideline: A.c2 && A.c2.is(P) ? null : GUIDE[P.method], method_references: methodRefsOf(P).map(([id, role]) => ({ key: 'M_' + id, supports: role })),
-      execution_log: (P.exec || []).map(({ t, ...rest }) => rest), data_layers: P.layers || null, protocol_question: P.protocol.question,
+      execution_log: (P.exec || []).filter((e) => !['write', 'audit', 'translate', 'contribution'].includes(e.step)).map(({ t, ...rest }) => (rest.step === 'discover' ? { step: 'synthesis', action: 'exploratory statistical tests of patterns in the charted data, adjusted with the Benjamini–Hochberg procedure; interpretive statements were kept only when supported by the charted counts', statistical_tests: rest.statistical_tests } : rest)), data_layers: P.layers || null, protocol_question: P.protocol.question,
       ai_assistance_statement: `To enhance screening efficiency and reproducibility across large bibliographic records, a semi-automated computational workflow was utilized to assist with record deduplication, structured title-and-abstract triage, and verbatim quotation verification against source texts. All research protocols, Boolean search strings, eligibility criteria, analytical interpretations, and final manuscript decisions were established, audited, and approved by the authors, who assume full scholarly responsibility for the integrity and conclusions of this review.`,
       researcher_verification: P.verify && P.verify.stats ? P.verify.stats : 'not performed' };
   }
@@ -2335,7 +2427,7 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
   function sectionPrompt(P, name, role, words, pack, bg) {
     const m = METHODS[P.method];
     const methodsFacts = methodsFactsOf(P);
-    const content = { bg: { topic: P.topic, question: P.protocol.question, rationale: P.protocol.rationale, background_works: bg }, methods: methodsFacts,
+    const content = { bg: { topic: P.topic, question: P.protocol.question, rationale: P.protocol.rationale, background_works: bg, method_references: methodsFacts.method_references }, methods: methodsFacts,
       results: pack, discussion: { results: pack, background_works: bg, limitations_facts: { fulltext_coverage: pack.fulltext_coverage, quote_verification: pack.quote_verification, databases_searched: (P.searchLog || []).map((d) => d.db), databases_not_searched: ['Scopus', 'Web of Science', 'Crossref', 'Europe PMC', 'ERIC', 'Semantic Scholar'].filter((d) => !(P.searchLog || []).some((l) => l.db === d)), ai_assisted_screening: P.screenStats || null, researcher_verification: (P.verify || {}).stats || 'not performed', search_quality: pack.search_quality || null, data_layers: P.layers || null } },
       framework: { constructs: pack.constructs, relationships: pack.relationships, theories: pack.theories, studies: pack.studies, discovery: pack.discovery }, conclusion: { question: P.protocol.question, results: pack } }[role];
     const plan = P.contribution && ['bg', 'discussion', 'conclusion', 'framework'].includes(role) ? { contribution_plan: P.contribution } : {};
@@ -2349,14 +2441,18 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
       `- No bullet lists; no bold formatting; use cohesive academic paragraphs with "### " subheadings to structure complex arguments.\n` +
       (['results', 'discussion', 'conclusion', 'framework'].includes(role) ? `- The pack contains "discovery": findings computed from the dataset (ids F…), verified integrative insights (Y…) and open questions (U…).${role === 'results' ? ' Report the computed findings that matter most with their numbers and refer to the principal-findings table.' : role === 'discussion' ? ' Interpret every strong and moderate finding: why it matters and which alternative explanations remain; present the syntheses as integrative insights with their stated certainty; build the research agenda from open_questions with the design that would answer each.' : role === 'framework' ? ' Ground every proposition in convergent relations, contradictions or syntheses listed there; mark propositions resting on one source as tentative.' : ' State the main contribution in terms of the findings and syntheses.'} Findings of type "not confirmed" name topics or themes whose apparent rise or decline failed a statistical test: never call them emerging, rising, growing or declining (you may report them as rare or as not confirmed). Report Benjamini–Hochberg q-values with p-values. Describe moderator, subgroup and trend tests as exploratory and hypothesis-generating; never state a finding more strongly than its strength; never cite F/Y/U ids in the text (they are internal labels).\n` : '') +
       (P.method === 'bibliometric' ? `- When naming a thematic cluster use its cluster_label_use_verbatim and its quadrant exactly as given. Report Lotka's law only as tested in the pack (never invent an exponent). Describe collaboration only with the collaboration metrics in the pack. State co-citation coverage (works with references / works queried) whenever co-citation is discussed. Report precision and recall with their 95% confidence intervals when the pack gives them. Report cluster_validity (modularity Q) when presenting clusters; if Q < 0.3 describe clusters as tentative groupings of a weakly differentiated field, not as distinct schools of thought. Claims about what studies measure, their designs, populations or settings must come from content_coding (with counts and AI inter-pass agreement); if content_coding was not performed, do not make such claims. Describe agreement between AI passes (screening or coding) as "agreement between two independent AI passes (Cohen's kappa)", never as inter-rater reliability or as agreement between human reviewers; state the coding basis (title and abstract, not full text) and that codes are AI-generated with verbatim evidence checked by software; if agreement is "not assessed" say so. Present the integrated evidence map as a descriptive map, never as a causal or validated model. Use lotka_interpretation verbatim in meaning. State the study window from study_window. Report screening agreement as agreement_percent with its agreement_basis.\n` : '') +
-      (role === 'results' ? `- Refer to these exhibits by number where relevant: ${exhibits(P).join('; ')}.\n` : '') +
+      (role === 'results' ? `- Refer to these exhibits by number where relevant: ${exhibits(P).join('; ')}.\n` : `- These are the ONLY tables and figures of the manuscript, with their final numbers: ${exhibits(P).join('; ')}. If you mention one, use exactly this number and caption; never announce a figure or table that is not in this list.\n`) +
+      `- Cite guidance, reporting guidelines and methodological frameworks (JBI, PRISMA, PRISMA-ScR, Arksey and O'Malley, Levac, Cochrane, TARCiS and similar) ONLY with the method_references keys [@M_W…]; never attribute methodological guidance to an included study.\n` +
       (role === 'bg' ? '- Open with a sharp intellectual hook that frames the central scholarly tension or paradigm shift. Critically problematize what existing literature and prior reviews leave unresolved (using prior_reviews and contribution_plan.gaps), anchor the rationale in established theory, and clearly articulate why this synthesis is timely and necessary for the field. End with explicit, well-crafted research questions and a clear statement of the review\'s distinct contribution.\n' : '') +
       (role === 'discussion' ? '- Deliver a high-impact, journal-acceptance-worthy Discussion organized with clear "### " subheadings: (1) Principal Findings & Theoretical Synthesis (explain WHY the observed patterns and contradictions in contribution_plan.contradictions occur, linking back to broader theory and background_works); (2) Proposed Conceptual Framework & Novel Contributions (articulate the distinct theoretical/conceptual value-add in contribution_plan.contributions); (3) Actionable Implications for Practice, Pedagogy, and Policy (concrete, non-generic recommendations); (4) Methodological Reflections & Limitations (honest, scholarly, without robotic software jargon); and (5) Strategic Future Research Agenda (specific, testable research questions and study designs derived from the evidence gaps).\n' : '') +
       (role === 'framework' ? '- Propose a conceptual framework that links the constructs, then state 4-7 numbered propositions (P1, P2, ...) each grounded in cited relationships.\n' : '') +
-      (role === 'methods' ? '- Describe ONLY procedures recorded in execution_log, in the past tense, with their parameters and counts. Do not claim any step, criterion, database, reviewer, tool or check that is not in the log (for example dual screening, full-text screening, Scopus or Web of Science, or inclusion criteria that were not applied). Include the AI assistance statement exactly in substance. Name the reporting guideline as one that informed reporting and cite the method_references keys where they support a procedure.\n' : '') +
+      (role === 'methods' ? '- Write Methods the way a published review does (search, eligibility, selection, charting/extraction, synthesis). Never describe internal software stages (candidate findings, candidate syntheses, items removed by a check, analysis of contributions); say only that exploratory statistical tests were adjusted with the Benjamini–Hochberg procedure if tests were run. Report the search development (search_development: original query, its yield and the change) and citation searching when they are in the log. Call agreement between two AI screening passes exactly that, never inter-rater reliability.\n- Describe ONLY procedures recorded in execution_log, in the past tense, with their parameters and counts. Do not claim any step, criterion, database, reviewer, tool or check that is not in the log (for example dual screening, full-text screening, Scopus or Web of Science, or inclusion criteria that were not applied). Include the AI assistance statement exactly in substance. Name the reporting guideline as one that informed reporting and cite the method_references keys where they support a procedure.\n' : '') +
       `- Target length about ${words} words; use "### " subheadings if the section benefits from them.\n- Output only the section text.\n\nEVIDENCE PACK:\n${JSON.stringify(content)}`;
   }
 
+  /** v10.1 table cells: whole words, never a mid-word ellipsis; design codes written as words. */
+  function shorten(t, n) { t = String(t || '').replace(/\s+/g, ' ').trim(); if (t.length <= n) return t; const cut = t.slice(0, n); const i = Math.max(cut.lastIndexOf('; '), cut.lastIndexOf('. '), cut.lastIndexOf(', ')); return (i > n * 0.6 ? cut.slice(0, i) : cut.slice(0, cut.lastIndexOf(' '))) + ' (…)'; }
+  function designLabel(d) { if (!d) return 'NR'; const m = { primary_quantitative: 'Primary quantitative study', primary_qualitative: 'Primary qualitative study', mixed_methods: 'Mixed-methods study', review: 'Review', guideline_or_policy: 'Guideline or policy document', program_description: 'Programme description', conceptual: 'Conceptual paper', theoretical: 'Theoretical paper', empirical: 'Empirical study', other: 'Other' }; return m[d] || String(d).replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase()); }
   /** Proposed conceptual map, only when the contribution plan found a framework supported by evidence keys. */
   function contribFig(P) { if (P.method === 'bibliometric') return []; const fw = P.contribution && P.contribution.framework; return fw && fw.applicable ? [{ t: 'fig', ref: 'figContribution', caption: 'Integrated conceptual framework synthesized from the included evidence' }] : []; }
   function buildTablesFigures(P) {
@@ -2377,9 +2473,9 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
     }
     if (P.method !== 'narrative') out.push({ t: 'fig', ref: 'figPrisma', caption: P.method === 'scoping' ? 'PRISMA-ScR flow diagram of source selection' : P.method === 'conceptual' ? 'Flow of source identification and selection (systematic search; not a PRISMA-compliant review)' : 'PRISMA 2020 flow diagram of study selection' + (an.prisma && an.prisma.notRetrieved ? '; reports whose full text could not be retrieved were assessed on title and abstract' : '') });
     out.push({ t: 'table', caption: 'Characteristics of included studies', header: ['Study', 'Design', 'n', 'Country', 'Population / setting', P.method === 'conceptual' ? 'Key argument' : 'Outcomes / concept', 'Text'],
-      rows: inc.map((s) => [cite(s.id), X(s).design || X(s).evidence_type || X(s).source_type || 'NR', X(s).sample_size || 'NR', X(s).country || 'NR', trim([X(s).population, X(s).setting].filter(Boolean).join('; '), 90) || 'NR',
-        trim(P.method === 'conceptual' ? X(s).key_argument : (X(s).outcomes || []).map((o) => o.outcome).join('; ') || X(s).concept, 110) || 'NR', (P.fulltext[s.id] || {}).status === 'pmc' ? 'Full' : 'Abstract']),
-      widths: [2.2, 2, 0.8, 1.5, 3, 3.4, 1.1], note: 'NR = not reported. Text = basis of extraction (full text from PubMed Central or abstract).', cites: inc.map((s) => s.id) });
+      rows: inc.map((s) => [cite(s.id), designLabel(X(s).design || X(s).evidence_type || X(s).source_type), X(s).sample_size || 'NR', X(s).country && !/^(nr|not reported)$/i.test(X(s).country) ? X(s).country : X(s).country_affiliation ? X(s).country_affiliation.join(', ') + '†' : 'NR', shorten([X(s).population, X(s).setting].filter(Boolean).join('; '), 240) || 'NR',
+        shorten(P.method === 'conceptual' ? X(s).key_argument : (X(s).outcomes || []).map((o) => o.outcome).join('; ') || X(s).concept, 260) || 'NR', (P.fulltext[s.id] || {}).status === 'pmc' ? 'Full' : 'Abstract']),
+      widths: [2.2, 2.2, 0.8, 1.6, 3.2, 3.4, 1.1], note: `NR = not reported. ${inc.some((s) => X(s).country_affiliation && !(X(s).country && !/^(nr|not reported)$/i.test(X(s).country))) ? '† Study country not reported; countries of the authors\' affiliations (OpenAlex) shown instead. ' : ''}Text = basis of extraction (full text from PubMed Central / Europe PMC, or title and abstract).`, cites: inc.map((s) => s.id) });
     if (an.domains) out.push({ t: 'table', caption: 'Summary of findings and direction of effects across outcome domains', header: ['Outcome domain', 'k', 'Favourable', 'Null / mixed', 'Unfavourable', 'Unclear'],
       rows: an.domains.map((d) => [d.name, d.k, d.fav.map(cite).join(' ') || '—', d.nul.map(cite).join(' ') || '—', d.unf.map(cite).join(' ') || '—', d.unc.map(cite).join(' ') || '—']), widths: [2.6, 0.6, 2.6, 2.4, 2, 2.2], cites: an.domains.flatMap((d) => d.ids) });
     if (an.appraisal) out.push({ t: 'table', caption: `Risk of bias and methodological quality, appraised with the instrument matching each study design (${(an.appraisalTools || []).map(([k, n]) => `${k}, n = ${n}`).join('; ')})`, header: ['Study', 'Instrument', 'Domain or criterion judgements', 'Overall'],
@@ -2421,7 +2517,12 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
     for (const raw of String(text || '').replace(/\r/g, '').split(/\n\s*\n/)) {
       const t = raw.trim(); if (!t) continue;
       if (/^#{2,4}\s+/.test(t)) { const [h, ...rest] = t.split('\n'); blocks.push({ t: 'h2', text: h.replace(/^#+\s+/, '').replace(/\*\*/g, '') }); if (rest.join(' ').trim()) blocks.push({ t: 'p', text: rest.join(' ').replace(/\*\*/g, '').trim() }); }
-      else blocks.push({ t: 'p', text: t.replace(/\n/g, ' ').replace(/^[-*]\s+/, '').replace(/\*\*/g, '') });
+      else { const lines = t.split('\n').map((l) => l.trim()).filter(Boolean), isLi = (l) => /^([-*•]|\d+[.)])\s+/.test(l);
+        if (lines.some(isLi) && (lines.length === 1 || lines.filter(isLi).length >= 2)) { // v10.1: a list stays a list (it was merged into one run-on paragraph before)
+          let buf = []; const flush = () => { if (buf.length) blocks.push({ t: 'p', text: buf.join(' ').replace(/\*\*/g, '') }); buf = []; };
+          for (const l of lines) { if (isLi(l)) { flush(); const num = /^\d/.test(l); blocks.push({ t: 'p', li: num ? 'num' : 'bullet', noIndent: true, text: (num ? l : l.replace(/^([-*•])\s+/, '')).replace(/\*\*/g, '') }); } else buf.push(l); }
+          flush(); }
+        else blocks.push({ t: 'p', text: t.replace(/\n/g, ' ').replace(/^[-*]\s+/, '').replace(/\*\*/g, '') }); }
     }
     return blocks;
   }
@@ -2501,7 +2602,7 @@ RESULTS: ${JSON.stringify(pack).slice(0, 50000)}`, 'complex', (x) => (x && typeo
   const METHOD_WORDS = { bibliometric: /bibliometric|scientometric/i, bslr: /bibliometric|systematic (literature )?review|b-slr/i, narrative: /narrative review|critical review|review/i, slr: /systematic (literature )?review/i, scoping: /scoping review|evidence map/i, meta: /meta-?analys/i, conceptual: /conceptual|framework|integrative review|theoretical/i };
   function checkTitle(P, t, pack) {
     const probs = []; const w = String(t || '').trim().split(/\s+/).length;
-    if (!t || w < 6) probs.push('too short'); if (w > 25) probs.push('more than 25 words');
+    if (!t || w < 6) probs.push('too short'); if (w > 20 || String(t).length > 170) probs.push('longer than 20 words / 170 characters: keep only the population, the concept and the method');
     if (!METHOD_WORDS[P.method].test(t)) probs.push('method not named');
     if (/\b(novel|first|groundbreaking|revolutionary|unprecedented|definitive)\b/i.test(t)) probs.push('unsupported novelty wording');
     const nums = (String(t).match(/\d[\d.,]*/g) || []).filter((n) => !/^(19|20)\d\d$/.test(n)); const txt = JSON.stringify(pack);
@@ -2513,7 +2614,7 @@ RESULTS: ${JSON.stringify(pack).slice(0, 50000)}`, 'complex', (x) => (x && typeo
     let last = feedback ? ['reviewer: ' + feedback] : [];
     for (let i = 0; i < 2; i++) {
       const v = await askJSON(svc, `Propose the final title of this ${METHODS[P.method].label} manuscript in ${langName(P)}.${A.journalStrategyPrompt ? A.journalStrategyPrompt(P) : ''} The researcher's working topic was: "${P.topic}" (working title: "${P.protocol.title}"). Base the title on what the results actually show, not on the working topic.
-The title must name the method (${P.method === 'meta' && P.analysis && !P.analysis.poolable ? 'Systematic Review (do NOT call it a Meta-Analysis because fewer than 3 studies had poolable effect sizes)' : METHODS[P.method].label}), reflect the real scope of the evidence (population/setting, period or evidence base where informative) and the main finding or contribution when the results support it. Max 25 words, no hype words (novel, first, groundbreaking), no numbers that are not in the results, a colon subtitle is allowed. Never name as emerging, rising or new any topic listed in discovery findings of type "not confirmed", and do not put topics in the title whose findings are only tentative. Describe the field at the level the data support: do not equate the field with one keyword or theme ("X as Y"), do not present tentative or small-count trends as established, and keep the scope of the approved research question.${last.length ? ' Previous attempt was rejected: ' + last.join('; ') : ''}
+The title must name the method (${P.method === 'meta' && P.analysis && !P.analysis.poolable ? 'Systematic Review (do NOT call it a Meta-Analysis because fewer than 3 studies had poolable effect sizes)' : METHODS[P.method].label}), reflect the real scope of the evidence (population/setting, period or evidence base where informative) and the main finding or contribution when the results support it. Max 25 words, Max 20 words (journals such as Sensors or Frontiers publish review titles of 12-18 words; do not list every sub-topic), no hype words (novel, first, groundbreaking), no numbers that are not in the results, a colon subtitle is allowed. Never name as emerging, rising or new any topic listed in discovery findings of type "not confirmed", and do not put topics in the title whose findings are only tentative. Describe the field at the level the data support: do not equate the field with one keyword or theme ("X as Y"), do not present tentative or small-count trends as established, and keep the scope of the approved research question.${last.length ? ' Previous attempt was rejected: ' + last.join('; ') : ''}
 Craft a sharp, compelling, publication-ready Q1 journal title (accurate, authoritative, and memorable—never generic) PLUS 3 distinct high-impact alternative titles (e.g., mechanism-focused, synthesis-focused, or implication-focused). Return ONLY JSON {"title": "...", "rationale": "one sentence linking the title to the results", "alternatives": [{"title": "...", "angle": "short 2-4 word angle"}]}.
 FOCUS: ${plan.focus}
 CONTRIBUTIONS: ${JSON.stringify(plan.contributions.map((c) => c.statement))}
@@ -2721,7 +2822,7 @@ ABSTRACT DRAFT SECTIONS: ${ms.sections.map((x) => x.h).join(', ')}`, 'complex', 
     const fixedSections = new Set();
     for (const d of res.defects.filter((x) => x.code === 'NUM_UNGROUNDED' && x.where !== 'Abstract')) { // one targeted rewrite per section (bounded)
       const sec = ms.sections.find((s) => d.where.startsWith(s.h + ' ')); if (!sec || fixedSections.has(sec.h)) continue; fixedSections.add(sec.h);
-      const nums = d.detail.split(':').pop(), txt = sec.blocks.filter((b) => b.t === 'p' || b.t === 'h2').map((b) => (b.t === 'h2' ? '### ' + b.text : b.text)).join('\n\n');
+      const nums = d.detail.split(':').pop(), txt = sec.blocks.filter((b) => b.t === 'p' || b.t === 'h2').map((b) => (b.t === 'h2' ? '### ' + b.text : b.li === 'bullet' ? '- ' + b.text : b.text)).join('\n\n');
       const fixed = await svc.ai.ask(`The following manuscript section contains numbers that are NOT in the evidence pack (${nums}). Rewrite the section removing or correcting ONLY those numbers using the pack; keep everything else, keep every [@key] citation unchanged. Output only the section.\nPACK: ${JSON.stringify({ results: evidencePack(P), methods: methodsFactsOf(P) }).slice(0, 60000)}\nSECTION:\n${txt}`, { tier: 'complex' });
       const ex = sec.blocks.filter((b) => b.t === 'table' || b.t === 'fig'); sec.blocks = [...parseSection(fixed), ...ex];
     }
@@ -2751,7 +2852,7 @@ ABSTRACT DRAFT SECTIONS: ${ms.sections.map((x) => x.h).join(', ')}`, 'complex', 
         const relevant = toFix.filter((r) => (sec.role === 'methods' && /Metode|Isi/i.test(r.where)) || (sec.role === 'results' && /Hasil|Abstrak/i.test(r.where)));
         if (!relevant.length) continue;
         try {
-          const txt = sec.blocks.filter((b) => b.t === 'p' || b.t === 'h2').map((b) => (b.t === 'h2' ? '### ' + b.text : b.text)).join('\n\n');
+          const txt = sec.blocks.filter((b) => b.t === 'p' || b.t === 'h2').map((b) => (b.t === 'h2' ? '### ' + b.text : b.li === 'bullet' ? '- ' + b.text : b.text)).join('\n\n');
           const ex = sec.blocks.filter((b) => b.t === 'table' || b.t === 'fig');
           const revised = await svc.ai.ask(`You are a Q1 journal Chief Editor performing a final precision revision of the "${sec.h}" section. Fix ONLY these verified audit defects while elevating scholarly prose and preserving all [@key] citations and real numbers:\n${issuesList}\nExhibits in this manuscript: ${exhibits(P).join('; ')}\nIncluded study count: ${(P.analysis || {}).k || 'see pack'}\nFull-text count retrieved: ${((P.ftCoverage || {}).fulltext) || 0}\nDatabases actually searched: ${(P.searchLog || []).map((l) => l.db).join(', ')}\nOutput ONLY the revised section text.\nSECTION:\n${txt}`, { tier: 'complex' });
           if (revised && revised.length > 200) sec.blocks = [...parseSection(revised), ...ex];
@@ -3954,11 +4055,11 @@ ${JSON.stringify(pairs.map((u) => ({ k: u.k, source: u.text, translation: u.out 
       const yrs = inc.map((s) => +s.year).filter(Number.isFinite);
       if (yrs.length >= 6 && rows && rows.length >= 2) { const cut = median(yrs), S = new Map(inc.map((s) => [s.id, +s.year]));
         const recent = rows.filter((r) => r.ids.length >= 2 && r.ids.every((id) => S.get(id) > cut)), early = rows.filter((r) => r.ids.length >= 2 && r.ids.every((id) => S.get(id) <= cut));
-        if (recent.length) add({ type: 'development', title: 'Recently emerging focus', statement: `${recent.map((r) => r.name).slice(0, 4).join('; ')} ${recent.length === 1 ? 'appears' : 'appear'} only in studies published after ${cut}.`, stats: { split_year: cut, domains: recent.map((r) => r.name) }, evidence: recent.flatMap((r) => r.ids), method: 'first appearance relative to the median publication year', strength: 'tentative' });
-        if (early.length) add({ type: 'development', title: 'Focus not revisited recently', statement: `${early.map((r) => r.name).slice(0, 4).join('; ')} ${early.length === 1 ? 'was' : 'were'} studied only up to ${cut}.`, stats: { split_year: cut, domains: early.map((r) => r.name) }, evidence: early.flatMap((r) => r.ids), method: 'last appearance relative to the median publication year', strength: 'tentative' }); }
+        if (recent.length && cut > Math.min(...yrs)) add({ type: 'development', title: 'Recently emerging focus', statement: `${recent.map((r) => r.name).slice(0, 4).join('; ')} ${recent.length === 1 ? 'appears' : 'appear'} only in studies published after ${cut}.`, stats: { split_year: cut, domains: recent.map((r) => r.name) }, evidence: recent.flatMap((r) => r.ids), method: 'first appearance relative to the median publication year', strength: 'tentative' });
+        if (early.length && cut < Math.max(...yrs) && cut < (+P.protocol.years_to || 9999) - 1) add({ type: 'development', title: 'Focus not revisited recently', statement: `${early.map((r) => r.name).slice(0, 4).join('; ')} ${early.length === 1 ? 'was' : 'were'} studied only up to ${cut}.`, stats: { split_year: cut, domains: early.map((r) => r.name) }, evidence: early.flatMap((r) => r.ids), method: 'last appearance relative to the median publication year', strength: 'tentative' }); }
       // geographic concentration
       const ct = tally(inc.map((s) => X(s).country).filter((c) => c && !/^(nr|not reported)$/i.test(c)));
-      if (ct.length && inc.length >= 4) { const t3 = ct.slice(0, 3).reduce((a, x) => a + x[1], 0);
+      if (ct.length >= 2 && inc.length >= 4) { const t3 = ct.slice(0, 3).reduce((a, x) => a + x[1], 0);
         add({ type: 'concentration', title: 'Geographic concentration of the evidence', statement: `${ct.length} countries contribute evidence; ${ct.length >= 3 ? 'the three most frequent' : ct.length === 2 ? 'both' : 'the only one'} (${ct.slice(0, 3).map((x) => `${x[0]} ${x[1]}`).join(', ')}) ${ct.length === 1 ? 'accounts' : 'account'} for ${pc(t3, inc.length)}% of studies.`, stats: { countries: ct.length, top3: ct.slice(0, 3), share_top3: pc(t3, inc.length) }, evidence: inc.filter((s) => ct.slice(0, 3).some((x) => x[0] === X(s).country)).map((s) => s.id), method: 'country of study', strength: strength(inc.length) }); }
     }
 
@@ -3970,7 +4071,7 @@ ${JSON.stringify(pairs.map((u) => ({ k: u.k, source: u.text, translation: u.out 
       if (noEmp.length) add({ type: 'gap', title: 'Practice ahead of evidence', statement: `${noEmp.length} of ${concepts.length} concepts addressed by at least two sources appear only in programme or policy documents, reviews or other non-empirical sources (${noEmp.slice(0, 4).map((c) => `${c}: ${byC(c).length} sources`).join('; ')}); none of their sources is an empirical study.`, stats: { concepts: noEmp.map((c) => ({ concept: c, sources: byC(c).length, types: Object.fromEntries(tally(byC(c).map((m) => ET(m.type)))) })) }, evidence: noEmp.flatMap((c) => byC(c).map((m) => m.id)).slice(0, 30), method: 'evidence type charted per concept (PCC framework)', strength: 'moderate' });
       const types = [...new Set(an.map.map((m) => ET(m.type)))];
       if (concepts.length >= 2 && types.length >= 2) { const T = concepts.map((c) => types.map((t) => byC(c).filter((m) => ET(m.type) === t).length)), c = chisq(T); reg(c.p); tests++;
-        if (c.p < 0.05) add({ type: 'evidence base composition', title: 'Type of evidence differs between concepts', statement: `The mix of evidence types differs between concepts (χ² = ${c.x2}, df = ${c.df}, p = ${fmtP(c.p)}, Cramér's V = ${c.cramers_v}${c.cells_expected_below_5 ? `; ${c.cells_expected_below_5} cells with expected count < 5, interpret with caution` : ''}).`, stats: { table: { concepts, types, counts: T }, ...c }, evidence: an.map.filter((m) => concepts.includes(m.concept)).map((m) => m.id).slice(0, 30), method: 'chi-square test of independence (concept × evidence type)', strength: c.cells_expected_below_5 ? 'tentative' : 'moderate' }); }
+        if (c.p < 0.05 && c.cells_expected_below_5 < T.length * types.length / 2 && c.n >= 20) add({ type: 'evidence base composition', title: 'Type of evidence differs between concepts', statement: `The mix of evidence types differs between concepts (χ² = ${c.x2}, df = ${c.df}, p = ${fmtP(c.p)}, Cramér's V = ${c.cramers_v}${c.cells_expected_below_5 ? `; ${c.cells_expected_below_5} cells with expected count < 5, interpret with caution` : ''}).`, stats: { table: { concepts, types, counts: T }, ...c }, evidence: an.map.filter((m) => concepts.includes(m.concept)).map((m) => m.id).slice(0, 30), method: 'chi-square test of independence (concept × evidence type)', strength: c.cells_expected_below_5 ? 'tentative' : 'moderate' }); }
       // concept × setting: settings normalised to their first three words; empty cells between frequent concepts and frequent settings are gaps
       const Xs = (id) => (P.extract || {})[id] || {}, norm = (x) => String(x || '').toLowerCase().replace(/[^a-z ]/g, ' ').split(/\s+/).filter(Boolean).slice(0, 3).join(' ');
       const st = tally(an.map.map((m) => norm(Xs(m.id).setting)).filter(Boolean)).filter(([, n]) => n >= 2).slice(0, 6).map(([x]) => x);
@@ -4921,7 +5022,7 @@ CITED FINDINGS: ${JSON.stringify([...new Set(items.flatMap((x) => x.builds_on ||
       short: 'Narrative',
       guide: 'SANRA 6-Item Scale (Baethge et al., 2019)',
       target: [4800, 7200],
-      steps: ['plan', 'gate', 'search', 'dedupe', 'screen', 'fulltext', 'extract', 'analyze', 'discover', 'write', 'audit', 'translate'],
+      steps: ['plan', 'gate', 'search', 'dedupe', 'screen', 'snowball', 'fulltext', 'extract', 'analyze', 'discover', 'write', 'audit', 'translate'],
       blurb: 'Sintesis naratif kritis berbasis 6 pilar SANRA (urgensi, tujuan, transparansi pencarian, sitasi padat, penalaran ilmiah tingkat bukti, dan data luaran utama). Tanpa PRISMA kaku.'
     };
   }
@@ -5677,8 +5778,9 @@ ${ex}`;
   const oa = {
     async search(p = {}) {
       const qs = new URLSearchParams();
-      if (p.query) qs.set('search', p.query);
-      const flt = buildOAFilter(p);
+      let flt = buildOAFilter(p);
+      if (p.query && p.search_in === 'title_and_abstract') flt = [flt, `title_and_abstract.search:${p.query.replace(/,/g, ' ')}`].filter(Boolean).join(','); // v10.1: same field scope as the OpenAlex connector
+      else if (p.query) qs.set('search', p.query);
       if (flt) qs.set('filter', flt);
       qs.set('per-page', String(Math.min(50, p.preview ? (p.preview_limit || 25) : (p.limit || 25))));
       qs.set('page', String(p.page || 1));
@@ -5829,7 +5931,7 @@ ${ex}`;
     async search(p = {}) {
       let q = String(p.query || '').trim();
       if (p.from_year && p.to_year) q = `(${q}) AND (PUB_YEAR:[${p.from_year} TO ${p.to_year}])`;
-      const qs = new URLSearchParams({ query: q, format: 'json', resultType: 'core', pageSize: String(Math.min(50, p.limit || 40)) });
+      const qs = new URLSearchParams({ query: q, format: 'json', resultType: 'core', pageSize: String(Math.min(100, p.limit || 40)), cursorMark: p.cursor || '*' });
       const url = `https://www.ebi.ac.uk/europepmc/webservices/rest/search?${qs.toString()}`;
       const res = await oaFetch(url);
       if (!res.ok) throw new A.StepError('EPMC_ERROR', `Europe PMC error (${res.status})`, { retryable: res.status >= 500 });
@@ -5846,7 +5948,16 @@ ${ex}`;
         type: /review/i.test(w.pubType || '') ? 'review' : 'article',
         volume: (w.journalInfo && w.journalInfo.volume) || null, pages: w.pageInfo || null
       }));
-      return { total_results: d.hitCount || items.length, results: items, url };
+      return { total_results: d.hitCount || items.length, results: items, url, next: d.nextCursorMark || null };
+    },
+    /** Boolean query → Europe PMC field query: every term or phrase is searched in title, abstract and keywords only. */
+    fieldQuery(q) {
+      return String(q || '').replace(/"[^"]+"|\b(?!AND\b|OR\b|NOT\b)[A-Za-z][\w\-*]*/g, (t) => `(TITLE:${t} OR ABSTRACT:${t} OR KW:${t})`);
+    },
+    async pmcidForDoi(doi) {
+      const url = `https://www.ebi.ac.uk/europepmc/webservices/rest/search?${new URLSearchParams({ query: `DOI:"${doi}" AND OPEN_ACCESS:y`, format: 'json', resultType: 'lite', pageSize: '1' })}`;
+      const res = await fetch(url); if (!res.ok) return null; const d = await res.json(); const h = ((d.resultList || {}).result || [])[0];
+      return h && h.pmcid ? h.pmcid : null;
     }
   };
 
@@ -6637,7 +6748,7 @@ ${ex}`;
       h += `<h2>${i + 1}. ${esc(s.h)}${withAudit && s.status ? ` <span class="badge ${s.status.startsWith('tervalidasi') ? 'ok' : s.status.startsWith('perlu') ? 'bad' : ''}" style="font-family:'Libre Franklin',sans-serif;vertical-align:middle">${esc(s.status)}</span>` : ''}</h2>`;
       for (const b of s.blocks) {
         if (b.t === 'h2') h += `<h3>${i + 1}.${++j} ${esc(b.text)}</h3>`;
-        else if (b.t === 'p') h += `<p>${R(b.text)}</p>`;
+        else if (b.t === 'p') h += b.li ? `<p style="margin:2px 0 2px 26px;text-indent:-14px">${b.li === 'bullet' ? '• ' : ''}${R(b.text)}</p>` : `<p>${R(b.text)}</p>`;
         else if (b.t === 'table') h += `<div class="scroll"><table><caption>${L.table} ${++tab}. ${esc(b.caption)}</caption><thead><tr>${b.header.map((c) => `<th>${esc(c)}</th>`).join('')}</tr></thead><tbody>${b.rows.map((r) => `<tr>${r.map((c) => `<td>${R(String(c ?? ''))}</td>`).join('')}</tr>`).join('')}</tbody></table></div>${b.note ? `<p style="font-size:13px">${L.note} ${esc(b.note)}</p>` : ''}`;
         else if (b.t === 'fig') h += `<figure style="margin:16px 0">${figHTML(figFor(P, b.ref, ms.lang))}<figcaption><b>${L.figure} ${++fig}.</b> ${esc(b.caption)}</figcaption></figure>`;
       } });
@@ -6700,7 +6811,7 @@ ${ex}`;
     for (const [i, s] of ms.sections.entries()) { let j = 0; B.push({ t: 'h1', text: `${i + 1}. ${s.h}` });
       for (const b of s.blocks) {
         if (b.t === 'h2') B.push({ t: 'h2', text: `${i + 1}.${++j} ${b.text}` });
-        else if (b.t === 'p') B.push({ t: 'p', text: R(b.text) });
+        else if (b.t === 'p') B.push({ t: 'p', text: R(b.text), li: b.li, noIndent: b.noIndent });
         else if (b.t === 'table') B.push({ t: 'table', caption: b.caption, header: b.header, rows: b.rows.map((r) => r.map((c) => R(String(c ?? '')))), widths: b.widths, note: b.note });
         else if (b.t === 'fig') { const svg = figFor(P, b.ref, ms.lang); if (svg) { const p = await svgToPng(svg, imgType); B.push({ t: 'img', png: p.png, jpeg: p.jpeg, wPx: p.w, hPx: p.h, caption: b.caption }); } }
       } }
