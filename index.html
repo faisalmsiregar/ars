@@ -150,7 +150,7 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
 </head>
 <body>
 <header class="top"><div class="wrap">
-  <a class="brand" href="#home">Autonomous Research <span>Studio</span><small>v10.1</small></a>
+  <a class="brand" href="#home">Autonomous Research <span>Studio</span><small>v10.2</small></a>
   <nav aria-label="Navigasi utama">
     <a href="#home" data-nav="home">Beranda</a>
     <a href="#articles" data-nav="articles">Artikel Saya</a>
@@ -160,7 +160,7 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
   </nav>
 </div></header>
 <main id="app"><section class="band hero"><div class="wrap"><h1>Memuat studio…</h1><p class="lede">Menyiapkan koneksi ke OpenAlex, PubMed, Claude, dan penyimpanan proyek Anda.</p></div></section></main>
-<footer class="band"><div class="wrap" style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;align-items:center"><span>OpenAlex · PubMed · Crossref · Europe PMC · ERIC — Verified evidence synthesis.</span><span style="opacity:.85">By Faisal Mandala Siregar, S.Pd., M.Pd., AIFO-P</span></div></footer>
+<footer class="band"><div class="wrap" style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;align-items:center"><span>OpenAlex · PubMed · Crossref · Europe PMC · ERIC · DOAJ · Semantic Scholar — Verified evidence synthesis.</span><span style="opacity:.85">By Faisal Mandala Siregar, S.Pd., M.Pd., AIFO-P</span></div></footer>
 <!-- === js/core.js === -->
 <script>
 /* Autonomous Research Studio — core (pure functions; runs in browser and node).
@@ -1640,7 +1640,7 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
       if (id === 'gate') {
         if (P.autopilot && P.protocol && !P.protocol.approved) {
           P.protocol.approved = true; P.protocol.approvedAt = Date.now();
-          log(P, 'Mode Autopilot: protokol disetujui otomatis, melanjutkan ke pencarian 5 database.');
+          log(P, 'Mode Autopilot: protokol disetujui otomatis, melanjutkan ke pencarian 7 database.');
           S.state = 'done'; await svc.save(P); upd(); continue;
         }
         if (!P.protocol || !P.protocol.approved) { S.state = 'waiting'; P.status = 'gate'; await svc.save(P); upd(); return 'gate'; }
@@ -1809,6 +1809,21 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
         const er = await A.providers.eric.search({ query: pr.openalex_query.replace(/[()"]/g, ' ').replace(/\b(AND|OR|NOT)\b/g, ' '), from_year: pr.years_from, to_year: pr.years_to, limit: 40 });
         if (er.results.length) { recs.push(...er.results); logS.push({ db: 'ERIC', query: pr.openalex_query, total: er.total_results, retrieved: er.results.length, url: er.url, date: new Date().toISOString().slice(0, 10) }); }
       } catch (e) { diag.push('ERIC: ' + classify(e).msg); }
+    }
+    // v10.2: DOAJ (open-access journals, incl. many Indonesian ones) and Semantic Scholar. A source that does not answer is
+    // reported in the diagnostics and never listed as searched.
+    if (A.providers && A.providers.doaj) {
+      try {
+        const q = A.providers.doaj.fieldQuery(pr.openalex_query); let first = null; const got = []; let seen = 0;
+        for (let page = 1; page <= (review ? 3 : 1); page++) { const r = await A.providers.doaj.search({ query: `(${q}) AND bibjson.year:[${pr.years_from} TO ${pr.years_to}]`, page, limit: 100 }); first = first || r; seen += r.results.length; got.push(...r.results); if (seen >= r.total_results || !r.results.length) break; }
+        if (got.length) { recs.push(...got); logS.push({ db: 'DOAJ', query: q, total: first.total_results, retrieved: got.length, url: first.url, date: new Date().toISOString().slice(0, 10), fields: 'title and abstract' }); }
+      } catch (e) { diag.push('DOAJ: ' + classify(e).msg); }
+    }
+    if (A.providers && A.providers.s2) {
+      try {
+        const q = A.providers.s2.toBulk(pr.openalex_query), r = await A.providers.s2.search({ query: q, from_year: pr.years_from, to_year: pr.years_to, limit: review ? 300 : 60 });
+        if (r.results.length) { recs.push(...r.results); logS.push({ db: 'Semantic Scholar', query: q, total: r.total_results, retrieved: r.results.length, url: r.url, date: new Date().toISOString().slice(0, 10), fields: 'title and abstract' }); }
+      } catch (e) { diag.push('Semantic Scholar: ' + classify(e).msg); }
     }
     // records exported by the researcher from other databases or tools (Scopus, Web of Science, Rayyan, Zotero …) enter here as
     // separate, named sources: same deduplication and screening; their origin, file and position stay with every record
@@ -2428,7 +2443,7 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
     const m = METHODS[P.method];
     const methodsFacts = methodsFactsOf(P);
     const content = { bg: { topic: P.topic, question: P.protocol.question, rationale: P.protocol.rationale, background_works: bg, method_references: methodsFacts.method_references }, methods: methodsFacts,
-      results: pack, discussion: { results: pack, background_works: bg, limitations_facts: { fulltext_coverage: pack.fulltext_coverage, quote_verification: pack.quote_verification, databases_searched: (P.searchLog || []).map((d) => d.db), databases_not_searched: ['Scopus', 'Web of Science', 'Crossref', 'Europe PMC', 'ERIC', 'Semantic Scholar'].filter((d) => !(P.searchLog || []).some((l) => l.db === d)), ai_assisted_screening: P.screenStats || null, researcher_verification: (P.verify || {}).stats || 'not performed', search_quality: pack.search_quality || null, data_layers: P.layers || null } },
+      results: pack, discussion: { results: pack, background_works: bg, limitations_facts: { fulltext_coverage: pack.fulltext_coverage, quote_verification: pack.quote_verification, databases_searched: (P.searchLog || []).map((d) => d.db), databases_not_searched: ['Scopus', 'Web of Science', 'Crossref', 'Europe PMC', 'ERIC', 'Semantic Scholar', 'DOAJ'].filter((d) => !(P.searchLog || []).some((l) => l.db === d)), ai_assisted_screening: P.screenStats || null, researcher_verification: (P.verify || {}).stats || 'not performed', search_quality: pack.search_quality || null, data_layers: P.layers || null } },
       framework: { constructs: pack.constructs, relationships: pack.relationships, theories: pack.theories, studies: pack.studies, discovery: pack.discovery }, conclusion: { question: P.protocol.question, results: pack } }[role];
     const plan = P.contribution && ['bg', 'discussion', 'conclusion', 'framework'].includes(role) ? { contribution_plan: P.contribution } : {};
     Object.assign(content || {}, plan);
@@ -2706,7 +2721,7 @@ ABSTRACT DRAFT SECTIONS: ${ms.sections.map((x) => x.h).join(', ')}`, 'complex', 
     if (/\bfull[- ]?text\b/i.test(methods) && P.method !== 'bibliometric' && !((P.ftCoverage || {}).fulltext > 0)) out.push(D('FULLTEXT_CLAIM', 'error', 'Metode', 'Metode menyebut full-text, padahal tidak ada full-text yang diperoleh.', 'Penulis AI menyimpulkan dari rencana, bukan dari log.', 'Hapus klaim full-text; sebut penilaian berbasis judul dan abstrak.', false));
     if (/\b(two|dual|independent) (reviewers?|screeners?)\b|\bindependently screened\b/i.test(methods)) out.push(D('DUAL_SCREEN_CLAIM', 'error', 'Metode', 'Metode mengklaim skrining oleh dua reviewer independen.', 'Langkah itu tidak ada di log eksekusi.', 'Hapus klaim atau lakukan verifikasi ganda oleh peneliti sebelum submit.', false));
     const dbs = (P.searchLog || []).map((l) => l.db.toLowerCase());
-    for (const db of ['Scopus', 'Web of Science', 'Embase', 'Google Scholar', ...(P.method === 'bibliometric' ? [] : ['PubMed'])]) if (new RegExp(`\\b${db}\\b`, 'i').test(methods) && !dbs.includes(db.toLowerCase()) && !(db === 'PubMed' && dbs.includes('pubmed'))) out.push(D('UNSEARCHED_DATABASE', 'error', 'Metode', `Metode menyebut ${db}, padahal database itu tidak dicari.`, 'Klaim tidak ada di log eksekusi.', `Hapus penyebutan ${db} atau jalankan pencarian di sana.`, false));
+    for (const db of ['Scopus', 'Web of Science', 'Embase', 'Google Scholar', 'DOAJ', 'Semantic Scholar', ...(P.method === 'bibliometric' ? [] : ['PubMed'])]) if (new RegExp(`\\b${db}\\b`, 'i').test(methods) && !dbs.includes(db.toLowerCase()) && !(db === 'PubMed' && dbs.includes('pubmed'))) out.push(D('UNSEARCHED_DATABASE', 'error', 'Metode', `Metode menyebut ${db}, padahal database itu tidak dicari.`, 'Klaim tidak ada di log eksekusi.', `Hapus penyebutan ${db} atau jalankan pencarian di sana.`, false));
     if (!/semi-automated|computational|artificial intelligence|language model|\bAI\b/i.test(methods)) out.push(D('AI_DISCLOSURE_MISSING', 'error', 'Metode', 'Pengungkapan bantuan AI tidak ditemukan di Metode.', 'Etika publikasi mewajibkan pengungkapan alat AI.', 'Pernyataan baku ditambahkan otomatis.', true));
     // exhibits: every figure/table cited in the text, and no citation of a non-existent exhibit
     const exb = []; ms.sections.forEach((sc) => sc.blocks.forEach((b) => { if (b.t === 'table' || b.t === 'fig') exb.push(b); }));
@@ -5476,6 +5491,146 @@ ${ex}`;
   Object.assign(A, { BLUEPRINTS, blueprintFor, blueprintPrompt, abstractDirective, styleClean, styleCleanMs, openerRepetition, preSubmitCheck, blueprintFromPdf, headingOutline, STYLE_RULES: STYLE });
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 </script>
+<!-- === js/figures2.js === -->
+<script>
+/* Autonomous Research Studio — evidence-shaped figures (v10.2).
+   1. figContribution: the layout follows the structure found in the evidence (causal path, feedback cycle or hub), with
+      arrow direction and the name of every relation. Before v10.2 it was always the same undirected network.
+   2. figHarvest: effect-direction (harvest) plot, one square per study, for reviews with outcome domains.
+   3. figThemeTime: which theme was studied when, one bubble per theme and period.
+   Nothing here adds data: figures are drawn from the analysis object and are skipped when the data cannot support them. */
+(function (G) {
+  'use strict';
+  const A = G.ARS, e = A.esc, INK = '#16212b', MUT = '#51606d';
+  const C = { start: ['#fdf0dc', '#b7791f'], mid: ['#e0f2f1', '#0d7680'], end: ['#e4e9f7', '#2f4b9b'] };
+  const svg = (w, h, body, label) => `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 ${w} ${h}' width='${w}' height='${h}' role='img' aria-label='${e(label)}' font-family='Libre Franklin, Arial, sans-serif'><rect width='${w}' height='${h}' fill='#ffffff'/>${body}</svg>`;
+  const cut = (lines, n) => (lines.length <= n ? lines : [...lines.slice(0, n - 1), lines[n - 1].replace(/\s*\S*$/, '') + ' …']);
+  const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+
+  /** Which shape do the relations really have? Longest directed cycle, dominant hub, otherwise a path from causes to outcomes. */
+  function shapeOf(nodes, edges) {
+    const out = new Map(nodes.map((n) => [n.id, []])); edges.forEach((x) => out.get(x.from).push(x.to));
+    let cyc = []; const walk = (s, at, path) => { for (const t of out.get(at)) { if (t === s) { if (path.length > cyc.length) cyc = path.slice(); } else if (!path.includes(t)) walk(s, t, [...path, t]); } };
+    nodes.forEach((n) => walk(n.id, n.id, [n.id]));
+    if (cyc.length >= 3 && cyc.length >= 0.6 * nodes.length) return { kind: 'cycle', cyc };
+    const nb = new Map(nodes.map((n) => [n.id, new Set()])); edges.forEach((x) => { nb.get(x.from).add(x.to); nb.get(x.to).add(x.from); });
+    const hub = [...nb].sort((a, b) => b[1].size - a[1].size)[0], second = [...nb].map((x) => x[1].size).sort((a, b) => b - a)[1] || 0;
+    if (nodes.length >= 5 && hub[1].size >= 0.75 * (nodes.length - 1) && hub[1].size >= second + 2) return { kind: 'hub', hub: hub[0] };
+    return { kind: 'path' };
+  }
+  /** Column of each node = longest path from a starting factor; edges that close a loop are ignored for the ordering. */
+  function layers(nodes, edges) {
+    const out = new Map(nodes.map((n) => [n.id, []])), state = new Map(), keep = []; edges.forEach((x) => out.get(x.from).push(x));
+    const dfs = (id) => { state.set(id, 1); for (const x of out.get(id)) { if (state.get(x.to) === 1) continue; keep.push(x); if (!state.get(x.to)) dfs(x.to); } state.set(id, 2); };
+    const hasIn = new Set(edges.map((x) => x.to)); nodes.filter((n) => !hasIn.has(n.id)).concat(nodes).forEach((n) => { if (!state.get(n.id)) dfs(n.id); });
+    const L = new Map(nodes.map((n) => [n.id, 0])); for (let i = 0; i < nodes.length; i++) for (const x of keep) L.set(x.to, Math.max(L.get(x.to), L.get(x.from) + 1));
+    return L;
+  }
+
+  function conceptSVG(fw) {
+    const nodes = fw.nodes.slice(0, 10), ids = new Set(nodes.map((n) => n.id)), seen = new Set();
+    const edges = fw.edges.filter((x) => ids.has(x.from) && ids.has(x.to) && x.from !== x.to && !seen.has(x.from + '>' + x.to) && seen.add(x.from + '>' + x.to));
+    const S = shapeOf(nodes, edges), W = 1080, BW = 208, BH = 78, pos = new Map(); let H;
+    const hasIn = new Set(edges.map((x) => x.to)), hasOut = new Set(edges.map((x) => x.from));
+    const role = (id) => (!hasIn.has(id) ? 'start' : !hasOut.has(id) ? 'end' : 'mid');
+    if (S.kind === 'path') {
+      const L = layers(nodes, edges), rows = []; nodes.forEach((n) => (rows[L.get(n.id)] = rows[L.get(n.id)] || []).push(n.id));
+      const R = rows.filter(Boolean), horiz = R.length <= 4, most = Math.max(...R.map((r) => r.length));
+      if (horiz) { H = 100 + Math.max(2, most) * 132; const step = R.length > 1 ? (W - 80 - BW) / (R.length - 1) : 0; R.forEach((r, j) => r.forEach((id, i) => pos.set(id, { x: 40 + BW / 2 + j * step, y: 60 + (H - 90) * (i + 0.5) / r.length }))); }
+      else { H = 70 + R.length * 138; R.forEach((r, j) => r.forEach((id, i) => pos.set(id, { x: 40 + (W - 80) * (i + 0.5) / r.length, y: 66 + 50 + j * 138 }))); }
+    } else {
+      const ring = S.kind === 'cycle' ? S.cyc : nodes.map((n) => n.id).filter((id) => id !== S.hub), rest = nodes.map((n) => n.id).filter((id) => !ring.includes(id));
+      H = ring.length > 5 ? 660 : 560; const cx = W / 2, cy = 40 + H / 2, rx = 400, ry = H / 2 - 74;
+      ring.forEach((id, i) => { const a = -Math.PI / 2 + (2 * Math.PI * i) / ring.length; pos.set(id, { x: cx + rx * Math.cos(a), y: cy + ry * Math.sin(a) }); });
+      rest.forEach((id, i) => pos.set(id, { x: cx, y: cy + (i - (rest.length - 1) / 2) * (BH + 26) })); H += 50;
+    }
+    const hits = (p, pad, skip) => [...pos].some(([id, q]) => id !== skip && Math.abs(p.x - q.x) < BW / 2 + pad && Math.abs(p.y - q.y) < BH / 2 + pad);
+    const border = (c, to) => { const dx = to.x - c.x, dy = to.y - c.y, k = Math.min((BW / 2 + 3) / (Math.abs(dx) || 1e-6), (BH / 2 + 3) / (Math.abs(dy) || 1e-6)); return { x: c.x + dx * k, y: c.y + dy * k }; };
+    const quad = (a, c, b, t) => ({ x: (1 - t) ** 2 * a.x + 2 * t * (1 - t) * c.x + t * t * b.x, y: (1 - t) ** 2 * a.y + 2 * t * (1 - t) * c.y + t * t * b.y });
+    const TS = Array.from({ length: 31 }, (_, i) => i / 30), used = []; let lines = '', badges = '';
+    edges.forEach((x, i) => {
+      const a = pos.get(x.from), b = pos.get(x.to), len = Math.hypot(b.x - a.x, b.y - a.y) || 1, nx = -(b.y - a.y) / len, ny = (b.x - a.x) / len;
+      const base = seen.has(x.to + '>' + x.from) ? 46 : S.kind === 'cycle' ? -30 : 0; let best = null;
+      for (const bend of [base, 60, -60, 120, -120, 190, -190, 260, -260]) { // the first curve that crosses no other box and stays on the page
+        const c = { x: (a.x + b.x) / 2 + nx * bend * 2, y: (a.y + b.y) / 2 + ny * bend * 2 }, p = border(a, c), q = border(b, c), pts = TS.map((t) => quad(p, c, q, t));
+        const bad = pts.filter((z) => [...pos].some(([id, k]) => id !== x.from && id !== x.to && Math.abs(z.x - k.x) < BW / 2 + 6 && Math.abs(z.y - k.y) < BH / 2 + 6) || z.x < 16 || z.x > W - 16 || z.y < 48 || z.y > H - 6).length;
+        if (!best || bad < best.bad) best = { bad, c, p, q }; if (!bad) break; }
+      const { c, p, q } = best; const n = (x.evidence || []).length;
+      lines += `<path d='M${p.x.toFixed(1)} ${p.y.toFixed(1)} Q${c.x.toFixed(1)} ${c.y.toFixed(1)} ${q.x.toFixed(1)} ${q.y.toFixed(1)}' fill='none' stroke='#5a7184' stroke-width='${Math.min(4, 1.4 + 0.45 * n).toFixed(1)}' marker-end='url(#ahx)'/>`;
+      const spots = [0.5, 0.42, 0.58, 0.34, 0.66, 0.26, 0.74].map((t) => quad(p, c, q, t)), m = spots.find((z) => !hits(z, 13) && !used.some((u) => Math.hypot(u.x - z.x, u.y - z.y) < 28)) || spots[0]; used.push(m);
+      badges += `<circle cx='${m.x.toFixed(1)}' cy='${m.y.toFixed(1)}' r='11.5' fill='#ffffff' stroke='#5a7184' stroke-width='1.3'/><text x='${m.x.toFixed(1)}' y='${(m.y + 4).toFixed(1)}' text-anchor='middle' font-size='11.5' font-weight='700' fill='${INK}'>${i + 1}</text>`;
+    });
+    let b = `<defs><marker id='ahx' viewBox='0 0 10 10' refX='8.5' refY='5' markerWidth='11' markerHeight='11' markerUnits='userSpaceOnUse' orient='auto'><path d='M0,0 L10,5 L0,10 z' fill='#5a7184'/></marker></defs>`;
+    let kx = 40; for (const [k, t] of [['start', 'Starting factor'], ['mid', 'Linking component'], ['end', 'End outcome']]) if (nodes.some((n) => role(n.id) === k)) { b += `<rect x='${kx}' y='18' width='16' height='16' rx='4' fill='${C[k][0]}' stroke='${C[k][1]}' stroke-width='1.5'/><text x='${kx + 23}' y='31' font-size='12.5' fill='${INK}'>${t}</text>`; kx += 175; }
+    b += lines;
+    for (const n of nodes) { const p = pos.get(n.id), [f, s] = C[role(n.id)], t = cut(A.wrapText(n.label, 26), 3), k = (n.evidence || []).length, y0 = p.y - ((t.length - 1) * 15 + 18) / 2 + 4;
+      b += `<rect x='${(p.x - BW / 2).toFixed(1)}' y='${(p.y - BH / 2).toFixed(1)}' width='${BW}' height='${BH}' rx='10' fill='${f}' stroke='${s}' stroke-width='${n.id === S.hub ? 2.8 : 1.7}'/>` +
+        t.map((l, i) => `<text x='${p.x.toFixed(1)}' y='${(y0 + i * 15).toFixed(1)}' text-anchor='middle' font-size='13' font-weight='700' fill='${INK}'>${e(l)}</text>`).join('') +
+        `<text x='${p.x.toFixed(1)}' y='${(y0 + t.length * 15 + 2).toFixed(1)}' text-anchor='middle' font-size='11' fill='${MUT}'>${plural(k, 'evidence item')}</text>`; }
+    b += badges;
+    const lab = (id) => (nodes.find((n) => n.id === id) || {}).label || id, half = Math.ceil(edges.length / 2), y0 = H + 26;
+    const cells = edges.map((x, i) => cut(A.wrapText(`${lab(x.from)} → ${lab(x.to)}: ${x.relation || 'related to'} (${plural((x.evidence || []).length, 'item')})`, 74), 3)); let bottom = y0;
+    b += `<line x1='40' x2='${W - 40}' y1='${H + 2}' y2='${H + 2}' stroke='#d5dce2'/>`;
+    [cells.slice(0, half), cells.slice(half)].forEach((col, j) => { let y = y0; col.forEach((ls, i) => { const x = 40 + j * 510; b += `<text x='${x + 14}' y='${y}' text-anchor='end' font-size='12' font-weight='700' fill='${INK}'>${i + 1 + j * half}</text>` + ls.map((l, q) => `<text x='${x + 24}' y='${y + q * 15}' font-size='12' fill='${INK}'>${e(l)}</text>`).join(''); y += ls.length * 15 + 8; }); bottom = Math.max(bottom, y); });
+    b += `<text x='40' y='${bottom + 10}' font-size='11' fill='${MUT}'>Arrow width = number of supporting evidence items. Proposed from the synthesis; not empirically validated.</text>`;
+    return svg(W, bottom + 28, b, 'Conceptual framework drawn from the relations found in the evidence');
+  }
+
+  // ------------------------------------------------------------------ effect-direction (harvest) plot
+  const harvestOf = (P) => { const d = ((P.analysis || {}).domains || []).filter((x) => x.k); return ['slr', 'meta'].includes(P.method) && d.length >= 2 && d.reduce((a, x) => a + x.fav.length + x.nul.length + x.unf.length, 0) >= 5 ? d.slice(0, 12) : null; };
+  function harvestSVG(P, D) {
+    const lev = new Map(((P.analysis || {}).appraisal || []).map((a) => { const o = String(a.overall || '').toLowerCase(); return [a.id, a.level === 'higher' || /^low\b/.test(o) ? 0 : a.level === 'lower' || /^(high|serious|critical)\b/.test(o) ? 2 : a.level === 'moderate' || /some concerns|moderate/.test(o) ? 1 : 3]; }));
+    const cols = [['unf', 'Unfavourable', '#a63a4a'], ['nul', 'No clear or mixed effect', '#64748b'], ['fav', 'Favourable', '#0d7680'], ['unc', 'Direction unclear', '#b7791f']].filter(([k]) => D.some((d) => d[k].length));
+    const left = 250, W = 1080, cw = (W - left - 40) / cols.length, per = Math.max(3, Math.floor((cw - 24) / 22)); let y = 74, b = '';
+    cols.forEach(([, t, c], j) => (b += `<text x='${left + j * cw + 12}' y='42' font-size='13' font-weight='700' fill='${c}'>${t}</text>`));
+    b += `<line x1='40' x2='${W - 40}' y1='54' y2='54' stroke='${INK}' stroke-width='1.2'/>`;
+    for (const d of D) { const rows = Math.max(1, ...cols.map(([k]) => Math.ceil(d[k].length / per))), t = cut(A.wrapText(d.name, 28), 3), h = Math.max(rows * 22, t.length * 15 + 16) + 14;
+      t.forEach((l, i) => (b += `<text x='40' y='${y + 8 + i * 15}' font-size='13' font-weight='600' fill='${INK}'>${e(l)}</text>`)); b += `<text x='40' y='${y + 8 + t.length * 15}' font-size='11' fill='${MUT}'>${plural(d.k, '§').replace(/§s?/, d.k === 1 ? 'study' : 'studies')}</text>`;
+      cols.forEach(([k, , c], j) => [...d[k]].sort((p, q) => (lev.get(p) ?? 3) - (lev.get(q) ?? 3)).forEach((id, i) => { const l = lev.get(id) ?? 3, x = left + j * cw + 12 + (i % per) * 22, yy = y - 4 + Math.floor(i / per) * 22;
+        b += `<rect x='${x}' y='${yy}' width='17' height='17' rx='3' fill='${l === 3 ? '#ffffff' : c}' fill-opacity='${[1, 0.55, 0.22, 1][l]}' stroke='${c}' stroke-width='1.2' ${l === 3 ? "stroke-dasharray='3 2'" : ''}/>`; }));
+      y += h; b += `<line x1='40' x2='${W - 40}' y1='${y - 12}' y2='${y - 12}' stroke='#e2e8ec'/>`; y += 6; }
+    y += 8; b += `<text x='40' y='${y}' font-size='11.5' fill='${MUT}'>One square = one study. Shade = appraised quality:</text>`;
+    [['higher', 1], ['moderate', 0.55], ['lower', 0.22], ['not appraised', 0]].forEach(([t, o], i) => { const x = 330 + i * 130; b += `<rect x='${x}' y='${y - 11}' width='14' height='14' rx='3' fill='${o ? INK : '#ffffff'}' fill-opacity='${o || 1}' stroke='${INK}' ${o ? '' : "stroke-dasharray='3 2'"}/><text x='${x + 20}' y='${y}' font-size='11.5' fill='${MUT}'>${t}</text>`; });
+    return svg(W, y + 22, b, 'Effect direction plot by outcome domain');
+  }
+
+  // ------------------------------------------------------------------ themes over time
+  function themeTimeOf(P) {
+    const an = P.analysis || {}, yr = new Map((P.studies || []).map((s) => [s.id, +s.year || null])), rows = [];
+    if (P.method === 'scoping' && an.map && an.concepts) for (const [c] of an.concepts.filter((x) => x[0] !== 'Other').slice(0, 10)) rows.push([c, an.map.filter((m) => m.concept === c).map((m) => m.id)]);
+    else if (['slr', 'meta'].includes(P.method)) for (const d of (an.domains || []).slice(0, 10)) rows.push([d.name, d.ids]);
+    const all = [...new Set(rows.flatMap((r) => r[1]))].map((id) => yr.get(id)).filter(Boolean); if (rows.length < 2 || all.length < 8) return null;
+    const lo = Math.min(...all), hi = Math.max(...all), w = Math.max(1, Math.ceil((hi - lo + 1) / 7)), bins = []; for (let s = lo; s <= hi; s += w) bins.push([s, Math.min(hi, s + w - 1)]); if (bins.length < 3) return null;
+    return { bins, rows: rows.map(([name, ids]) => ({ name, n: bins.map(([a, z]) => [...new Set(ids)].filter((id) => yr.get(id) >= a && yr.get(id) <= z).length) })) };
+  }
+  function themeTimeSVG(T) {
+    const W = 1080, left = 260, cw = (W - left - 40) / T.bins.length, rh = 56, H = 60 + T.rows.length * rh + 34, mx = Math.max(...T.rows.flatMap((r) => r.n)); let b = '';
+    T.bins.forEach(([a, z], j) => (b += `<text x='${left + (j + 0.5) * cw}' y='36' text-anchor='middle' font-size='12.5' font-weight='700' fill='${INK}'>${a === z ? a : `${a}–${z}`}</text>`));
+    T.rows.forEach((r, i) => { const y = 60 + (i + 0.5) * rh, t = cut(A.wrapText(r.name, 30), 3); b += `<line x1='${left}' x2='${W - 40}' y1='${y}' y2='${y}' stroke='#dfe6ea'/>` + t.map((l, q) => `<text x='40' y='${y + 4 + (q - (t.length - 1) / 2) * 15}' font-size='12.5' font-weight='600' fill='${INK}'>${e(l)}</text>`).join('');
+      r.n.forEach((n, j) => { if (!n) return; const x = left + (j + 0.5) * cw, big = n / mx > 0.45; b += `<circle cx='${x}' cy='${y}' r='${(9 + 15 * Math.sqrt(n / mx)).toFixed(1)}' fill='${big ? '#0d7680' : '#a9d6d3'}'/><text x='${x}' y='${y + 4}' text-anchor='middle' font-size='12' font-weight='700' fill='${big ? '#ffffff' : INK}'>${n}</text>`; }); });
+    b += `<text x='40' y='${H - 10}' font-size='11.5' fill='${MUT}'>Number in bubble = included studies published in the period; no bubble = none. A study can address several themes.</text>`;
+    return svg(W, H, b, 'Research themes over time');
+  }
+
+  // ------------------------------------------------------------------ registration
+  const fs0 = A.figSVG; A.figSVG = (P, ref) => {
+    if (ref === 'figContribution') { const fw = P.contribution && P.contribution.framework; if (fw && fw.applicable && fw.nodes && fw.edges) return conceptSVG(fw); }
+    if (ref === 'figHarvest') { const D = harvestOf(P); return D ? harvestSVG(P, D) : ''; }
+    if (ref === 'figThemeTime') { const T = themeTimeOf(P); return T ? themeTimeSVG(T) : ''; }
+    return fs0(P, ref); };
+  const ex0 = A.discoveryExhibits; A.discoveryExhibits = (P) => { const out = ex0 ? ex0(P) : [];
+    if (harvestOf(P)) out.push({ t: 'fig', ref: 'figHarvest', caption: 'Effect direction plot: direction of effect by outcome domain, one square per study, shaded by appraised quality' });
+    if (themeTimeOf(P)) out.push({ t: 'fig', ref: 'figThemeTime', caption: 'Included studies by theme and publication period' });
+    return out; };
+  const pv0 = A.figProvenance; A.figProvenance = (P, ref) => { const r = pv0(P, ref);
+    if (ref === 'figContribution') { const fw = (P.contribution || {}).framework || {}; if (fw.nodes && fw.edges) r.parameters = { ...r.parameters, layout: shapeOf(fw.nodes, fw.edges.filter((x) => x.from !== x.to)).kind, layout_rule: 'cycle when a directed loop covers at least 60% of the components; hub when one component is linked to at least 75% of the others; otherwise a path ordered by longest route from the starting factors' }; }
+    if (ref === 'figHarvest') return { ...r, method: 'Effect direction (harvest) plot from outcome directions backed by verified quotations; no effect size is implied', data: harvestOf(P), source_fields: ['analysis.domains', 'analysis.appraisal'] };
+    if (ref === 'figThemeTime') return { ...r, method: 'Count of included studies per theme and publication period', data: themeTimeOf(P), source_fields: P.method === 'scoping' ? ['analysis.map', 'studies.year'] : ['analysis.domains', 'studies.year'] };
+    return r; };
+  Object.assign(A, { conceptSVG, conceptShape: shapeOf });
+})(typeof window !== 'undefined' ? window : globalThis);
+
+</script>
 <!-- === js/providers.js === -->
 <script>
 /* Autonomous Research Studio — Smart Multi-AI Auto-Failover Pool & Direct Literature APIs (v9.0: live model discovery, quality-graded routing)
@@ -5985,6 +6140,42 @@ ${ex}`;
     }
   };
 
+  // ------------------------------------------------------------------ v10.2: DOAJ and Semantic Scholar (free, no key)
+  const plainTxt = (x) => (x ? String(x).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim() : null);
+  const TERM = /"[^"]+"|\b(?!AND\b|OR\b|NOT\b)[A-Za-z][\w\-]*/g;
+  const doaj = {
+    /** Every term is searched in title and abstract only (otherwise author affiliations match too). */
+    fieldQuery: (q) => String(q || '').replace(/\*/g, '').replace(TERM, (t) => `(bibjson.title:${t} OR bibjson.abstract:${t})`),
+    async search(p = {}) {
+      const url = `https://doaj.org/api/search/articles/${encodeURIComponent(p.query || '')}?page=${p.page || 1}&pageSize=${Math.min(100, p.limit || 50)}`;
+      const res = await fetch(url);
+      if (!res.ok) throw new A.StepError('DOAJ_ERROR', `DOAJ error (${res.status})`, { retryable: res.status >= 500 });
+      const d = await res.json(), id = (b, t) => ((b.identifier || []).find((x) => x.type === t) || {}).id || null;
+      const items = (d.results || []).map((r) => { const b = r.bibjson || {}, j = b.journal || {}; return {
+        src: 'DOAJ', sid: r.id || id(b, 'doi') || b.title, doi: A.cleanDoi(id(b, 'doi')), title: plainTxt(b.title) || '', year: b.year ? +b.year : null,
+        authors: (b.author || []).map((a) => A.splitName(a.name || '')).filter((a) => a && a.family), venue: j.title || null, abstract: plainTxt(b.abstract), absTrunc: false, cited: null,
+        oa: ((b.link || []).find((l) => l.type === 'fulltext') || {}).url || null, type: 'article', volume: j.volume || null, issue: j.number || null, pages: b.start_page ? [b.start_page, b.end_page].filter(Boolean).join('-') : null }; });
+      return { total_results: d.total || 0, results: items, url };
+    }
+  };
+  const s2 = {
+    /** Boolean syntax of the bulk endpoint: + (and), | (or), - (not). */
+    toBulk: (q) => String(q || '').replace(/\bNOT\s+/g, '-').replace(/\s*\bAND\b\s*-/g, ' -').replace(/\s*\bAND\b\s*/g, ' + ').replace(/\s*\bOR\b\s*/g, ' | ').replace(/\s+/g, ' ').trim(),
+    async search(p = {}) {
+      const qs = new URLSearchParams({ query: p.query || '', fields: 'title,abstract,year,authors,venue,externalIds,citationCount,openAccessPdf,publicationTypes,journal' });
+      if (p.from_year && p.to_year) qs.set('year', `${p.from_year}-${p.to_year}`);
+      const url = `https://api.semanticscholar.org/graph/v1/paper/search/bulk?${qs}`;
+      let res; for (let i = 0; i < 3; i++) { res = await fetch(url); if (res.status !== 429 || i === 2) break; await new Promise((r) => setTimeout(r, 2500 * (i + 1))); }
+      if (!res.ok) throw new A.StepError('S2_ERROR', `Semantic Scholar error (${res.status})`, { retryable: res.status >= 500 });
+      const d = await res.json();
+      const items = (d.data || []).slice(0, p.limit || 300).map((w) => { const x = w.externalIds || {}, j = w.journal || {}, t = w.publicationTypes || []; return {
+        src: 'Semantic Scholar', sid: w.paperId, doi: A.cleanDoi(x.DOI), pmid: x.PubMed || null, pmcid: x.PubMedCentral ? 'PMC' + String(x.PubMedCentral).replace(/^PMC/, '') : null, title: w.title || '', year: w.year || null,
+        authors: (w.authors || []).map((a) => A.splitName(a.name || '')).filter((a) => a && a.family), venue: j.name || w.venue || null, abstract: plainTxt(w.abstract), absTrunc: false, cited: w.citationCount ?? null,
+        oa: (w.openAccessPdf || {}).url || null, type: t.includes('Review') ? 'review' : 'article', volume: j.volume || null, pages: j.pages || null }; });
+      return { total_results: d.total || items.length, results: items, url };
+    }
+  };
+
   /** v9.8: recognises which service a pasted key belongs to, from the key's own format. */
   function detectKey(k) {
     k = String(k || '').trim().replace(/^["'`]+|["'`,;]+$/g, '');
@@ -5998,7 +6189,7 @@ ${ex}`;
     return null;
   }
   function resetHealth() { for (const [k, v] of [...health]) if (v.code !== 'bad_key') health.delete(k); persistHealth(); }
-  A.providers = { PRESETS, KEYLESS, resetHealth, detectKey, getCfg, saveCfg, askAI, getLastActive: () => lastActiveProvider, status, testKey, grade, pickModel, usage, insideClaude, oa, pm, crossref, epmc, eric };
+  A.providers = { PRESETS, KEYLESS, resetHealth, detectKey, getCfg, saveCfg, askAI, getLastActive: () => lastActiveProvider, status, testKey, grade, pickModel, usage, insideClaude, oa, pm, crossref, epmc, eric, doaj, s2 };
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 
 </script>
@@ -6328,7 +6519,7 @@ ${ex}`;
     const recent = sorted().filter((P) => !P.archived).slice(0, 6);
     app.innerHTML = `<section class="band hero"><div class="wrap">
       <h1>Rigorous Research. Real Impact.</h1>
-      <p class="lede">Every rigorous inquiry moves knowledge forward—no matter how small the step. Synthesize verified literature across five global databases into publication-ready manuscripts.</p>
+      <p class="lede">Every rigorous inquiry moves knowledge forward—no matter how small the step. Synthesize verified literature across seven global databases into publication-ready manuscripts.</p>
       <p style="font-size:12.5px;color:var(--mute);margin:-14px 0 20px;letter-spacing:.01em">Built by Faisal Mandala Siregar, S.Pd., M.Pd., AIFO-P</p>
       ${!(A.providers.getCfg().pool || []).some((x) => x && x.apiKey) && !A.providers.insideClaude() ? `<div class="notice warn" style="margin-bottom:16px"><b>Belum ada kunci AI di alamat ini.</b> Studio butuh minimal satu kunci gratis untuk bekerja. <a class="btn sm" href="#settings" style="margin-left:8px">Isi kunci (2 menit)</a></div>` : ''}
       <form class="card" id="newp" autocomplete="off">
@@ -6369,7 +6560,7 @@ ${ex}`;
             <div id="targetj-dna" style="font-size:13px;color:var(--mute);margin-top:6px"></div><p style="font-size:12px;color:var(--mute);margin:4px 0 0">Status indeks (Scopus/SINTA) dan biaya APC pada daftar ini perlu dicek ulang di situs resmi jurnal sebelum submit.</p>
           </div>
         </div>
-        <div class="row" style="margin-top:16px"><button class="btn" type="submit">Mulai Penelitian Otomatis</button><span class="lede" style="margin:0;font-size:14px">5 Database Aktif: OpenAlex, PubMed, Crossref, Europe PMC, ERIC.</span></div>
+        <div class="row" style="margin-top:16px"><button class="btn" type="submit">Mulai Penelitian Otomatis</button><span class="lede" style="margin:0;font-size:14px">7 Database Aktif: OpenAlex, PubMed, Crossref, Europe PMC, ERIC, DOAJ, Semantic Scholar. Scopus/WoS lewat impor file.</span></div>
       </form></div></section>
       <section class="band"><div class="wrap"><div class="row" style="justify-content:space-between;align-items:baseline"><h2>Artikel terbaru</h2><a class="btn sm alt" href="#articles" style="text-decoration:none">Semua di Artikel Saya</a></div>${S.storeWarn ? `<div class="notice warn">${esc(S.storeWarn)}</div>` : ''}
       ${recent.length ? `<div class="projects">${recent.map(cardHTML).join('')}</div>` : '<p class="empty">Belum ada artikel. Mulai dari formulir di atas.</p>'}
@@ -7094,7 +7285,7 @@ ${ex}`;
     const cfg = A.providers.getCfg(), PSET = A.providers.PRESETS;
     const pool = Array.isArray(cfg.pool) && cfg.pool.length ? cfg.pool : [{ provider: cfg.provider || 'gemini', apiKey: cfg.apiKey || '', model: cfg.model || '' }];
     while (pool.length < 8) pool.push({ provider: '', apiKey: '', model: '' });
-    const rows = [['ai', 'Pool AI Aktif (Auto-Failover)', 'Otomatis pindah provider jika ada limit/kendala'], ['oa', 'OpenAlex (Otomatis)', 'Pencarian literatur global, bibliometrik, profil jurnal (Gratis)'], ['pm', 'PubMed (Otomatis)', 'Abstrak & metadata biomedis/olahraga (Gratis)'], ['cr', 'Crossref (Otomatis)', 'Jutaan artikel jurnal internasional & DOI resmi (Gratis)'], ['epmc', 'Europe PMC (Otomatis)', 'Abstrak lengkap & full-text open access (Gratis)'], ['eric', 'ERIC (Otomatis)', 'Database jurnal pendidikan & PJOK terbesar (Gratis)'], ['dl', 'Unduhan Browser', 'Menyimpan DOCX, PDF, RIS, ZIP langsung ke perangkat']];
+    const rows = [['ai', 'Pool AI Aktif (Auto-Failover)', 'Otomatis pindah provider jika ada limit/kendala'], ['oa', 'OpenAlex (Otomatis)', 'Pencarian literatur global, bibliometrik, profil jurnal (Gratis)'], ['pm', 'PubMed (Otomatis)', 'Abstrak & metadata biomedis/olahraga (Gratis)'], ['cr', 'Crossref (Otomatis)', 'Jutaan artikel jurnal internasional & DOI resmi (Gratis)'], ['epmc', 'Europe PMC (Otomatis)', 'Abstrak lengkap & full-text open access (Gratis)'], ['eric', 'ERIC (Otomatis)', 'Database jurnal pendidikan & PJOK terbesar (Gratis)'], ['doaj', 'DOAJ (Otomatis)', 'Jurnal akses terbuka terkurasi, termasuk banyak jurnal Indonesia (Gratis)'], ['s2', 'Semantic Scholar (Otomatis)', 'Pencarian lintas bidang; bisa penuh pada jam sibuk, Studio tetap jalan tanpanya (Gratis)'], ['dl', 'Unduhan Browser', 'Menyimpan DOCX, PDF, RIS, ZIP langsung ke perangkat']];
     const slotHTML = (s, i) => `<div style="padding:12px;border:1px solid var(--line);border-radius:10px;margin-bottom:10px;background:var(--soft)">
       <div class="row" style="gap:10px">
         <div style="flex:1.3;min-width:200px"><label class="f" style="font-size:13.5px" for="p-prov-${i}">${i === 0 ? 'AI Slot 1 (Utama)' : `AI Slot ${i + 1} (Cadangan Otomatis)`}</label>
@@ -7201,6 +7392,7 @@ ${ex}`;
         if (k === 'cr') { const r = await A.providers.crossref.search({ query: 'physical education', limit: 1 }); note = `${r.total_results} artikel untuk uji`; }
         if (k === 'epmc') { const r = await A.providers.epmc.search({ query: 'physical education', limit: 1 }); note = `${r.total_results} artikel untuk uji`; }
         if (k === 'eric') { const r = await A.providers.eric.search({ query: 'physical education', limit: 1 }); note = `${r.total_results} artikel pendidikan untuk uji`; }
+        if (k === 'doaj' || k === 's2') { const r = await A.providers[k].search({ query: '"physical education"', limit: 1 }); note = `${r.total_results} artikel untuk uji`; }
         if (k === 'ai') { if (A.providers.resetHealth) A.providers.resetHealth(); try { const t = await svc.ai.ask('Reply with the single word OK.', { tier: 'quick' }); note = `menjawab lewat ${A.providers.getLastActive() || 'AI'}`; if (!/ok/i.test(t)) st = 'limited'; }
           catch (ae) { const det = A.providers.status().filter((x) => x.why).map((x) => `${x.name.split(' (')[0]}${x.keyless ? ' (tanpa kunci)' : ''}: ${x.why}`).join(' · ');
             cell.textContent = `Belum bisa: ${ae.message || ae}${det ? ' — Rincian: ' + det : ''}`; cell.className = 's-failed'; return; } }
