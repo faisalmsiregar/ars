@@ -150,7 +150,7 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
 </head>
 <body>
 <header class="top"><div class="wrap">
-  <a class="brand" href="#home">Autonomous Research <span>Studio</span><small>v11.2</small></a>
+  <a class="brand" href="#home">Autonomous Research <span>Studio</span><small>v11.3</small></a>
   <nav aria-label="Navigasi utama">
     <a href="#home" data-nav="home">Beranda</a>
     <a href="#articles" data-nav="articles">Artikel Saya</a>
@@ -5863,6 +5863,8 @@ ${ex}`;
   const spKey = (it, model) => `${it.provider}|${model}`;
   function noteSpeed(it, model, ms) { const k = spKey(it, model), x = speed[k] || { ms: 0, slow: 0, t: 0 }; if (ms == null) x.slow = (x.slow || 0) + 1; else { x.ms = x.ms ? Math.round(x.ms * 0.6 + ms * 0.4) : ms; x.slow = 0; } x.t = Date.now(); speed[k] = x; try { localStorage.setItem(SKEY, JSON.stringify(speed)); } catch (e) { /* ignore */ } }
   function speedRank(c, tier) { const x = speed[spKey(c.it, c.model)]; if (!x || Date.now() - x.t > 6 * 3600000) return tier === 'complex' ? 0 : 25000; if (x.slow) return tier === 'complex' ? (x.slow > 1 ? x.slow : 0) : 100000 * x.slow; return tier === 'complex' ? 0 : x.ms; }
+  /** Bulk work: strong fast engines first, small ones next, the scarce top models last (kept for writing); one that just hung goes to the end. */
+  function bulkGroup(c) { const x = speed[spKey(c.it, c.model)]; return ({ B: 0, C: 1, A: 2 }[c.grade] || 0) + (x && x.slow && Date.now() - x.t < 6 * 3600000 ? 3 : 0); }
   /** The single entry point. Tries the best healthy model for the tier, fails over instantly, never silently downgrades writing. */
   async function askAI(prompt, o = {}) {
     const cfg = getCfg(); const tier = o.tier || 'default'; const list = candidates(cfg);
@@ -5876,7 +5878,7 @@ ${ex}`;
         let ms; try { ms = it.provider === 'claude_artifact' ? [{ model: 'claude', grade: 'A' }] : (await pickModel(it, tier, { all: true })).filter((x) => !isDown(it, x.model)); } catch (e) { ms = []; }
         let n = 0; for (const pm of ms) { if (tier === 'complex' && pm.grade === 'C') { weakOnly = true; continue; } strongSeen = true; if (n++ < 14) ready.push({ it, ...pm }); } }
       if (cfg.smartRouting !== false) ready.sort((a, b) => (tier === 'quick' ? 0 : RANK[b.grade] - RANK[a.grade]));
-      if (cfg.smartRouting !== false) ready.sort((a, b) => (tier === 'complex' ? RANK[b.grade] - RANK[a.grade] : (a.grade === 'C') - (b.grade === 'C')) || speedRank(a, tier) - speedRank(b, tier));
+      if (cfg.smartRouting !== false) ready.sort((a, b) => (tier === 'complex' ? RANK[b.grade] - RANK[a.grade] : bulkGroup(a) - bulkGroup(b)) || speedRank(a, tier) - speedRank(b, tier));
       ready.sort((a, b) => (a.it.keyless ? 1 : 0) - (b.it.keyless ? 1 : 0)); // keyed engines first, keyless only as the last net
       for (const c of ready) {
         if (isDown(c.it, c.model)) continue;
