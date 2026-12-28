@@ -150,7 +150,7 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
 </head>
 <body>
 <header class="top"><div class="wrap">
-  <a class="brand" href="#home">Autonomous Research <span>Studio</span><small>v12.1</small></a>
+  <a class="brand" href="#home">Autonomous Research <span>Studio</span><small>v12.2</small></a>
   <nav aria-label="Navigasi utama">
     <a href="#home" data-nav="home">Beranda</a>
     <a href="#articles" data-nav="articles">Artikel Saya</a>
@@ -5762,7 +5762,7 @@ ${ex}`;
     const s = String(id || '').toLowerCase();
     if (provider === 'claude_artifact') return 'A';
     if (provider === 'mistral' || /mistral/.test(s)) { if (/embed|moderation|ocr|codestral-embed/.test(s)) return null; if (/large|medium|magistral-medium/.test(s)) return 'A'; if (/small|saba|ministral-8b|magistral-small/.test(s)) return 'B'; if (/ministral|tiny|nemo/.test(s)) return 'C'; }
-    if (provider === 'cohere' || /command/.test(s)) { if (/embed|rerank|vision|light/.test(s)) return /light/.test(s) ? 'C' : null; if (/translate/.test(s)) return null; if (/command-a/.test(s)) return 'A'; if (/command-r7b/.test(s)) return 'C'; if (/command-r/.test(s)) return 'B'; return 'C'; }
+    if (provider === 'cohere' || /command/.test(s)) { if (/embed|rerank|vision|light/.test(s)) return /light/.test(s) ? 'C' : null; if (/translate|r7b|aya|code/.test(s)) return null; if (/command-a/.test(s)) return 'A'; if (/command-r/.test(s)) return 'B'; return 'C'; }
     if (KEYLESS[provider]) return /embed|tts|audio|image|vision-only|whisper|guard|moderation/.test(s) ? null : 'B';
     if (/embed|tts|audio|image|imagen|veo|vision-only|whisper|guard|moderation|realtime|transcribe|search-preview|computer-use|robotics|lyria|banana|omni|music|customtools|deep-research|antigravity/.test(s)) return null;
     if (provider === 'gemini' || /google\/gemini/.test(s)) { if (/gemma/.test(s)) return 'C'; if (/flash-lite|nano/.test(s)) return 'C'; if (/pro/.test(s)) return 'A'; if (/flash|hydrogen/.test(s)) return 'B'; return 'C'; }
@@ -5852,7 +5852,7 @@ ${ex}`;
      (a stalled connection on a tablet would otherwise hang the run forever), and Retry-After from the provider is honoured. */
   const GAP = { gemini: 4500, groq: 6200, openrouter: 3500, openai: 300, anthropic: 300, mistral: 1300, cohere: 6500, pollinations: 46000 }; const lastCall = new Map();
   async function pace(it) { const k = keyOf(it), wait = (lastCall.get(k) || 0) + (GAP[it.provider] || 0) - Date.now(); if (wait > 0) await new Promise((r) => setTimeout(r, wait)); lastCall.set(k, Date.now()); }
-  async function aiFetch(url, init, o) { const ac = new AbortController(), ms = (o && o.timeoutMs) || (o && o.tier === 'complex' ? 240000 : o && o.json ? 45000 : 120000), t = setTimeout(() => ac.abort(), ms);
+  async function aiFetch(url, init, o) { const ac = new AbortController(), ms = (o && o.timeoutMs) || (o && o.tier === 'complex' ? 240000 : o && o.json && !/cohere|openrouter/.test(url) ? 45000 : 150000), t = setTimeout(() => ac.abort(), ms);
     try { return await fetch(url, { ...init, signal: ac.signal }); }
     catch (e) { if (ac.signal.aborted) throw err('timeout', `tidak ada jawaban dalam ${Math.round(ms / 1000)} detik`); throw e; } finally { clearTimeout(t); } }
   async function callOne(it, model, prompt, o) {
@@ -5918,7 +5918,7 @@ ${ex}`;
   function noteSpeed(it, model, ms) { const k = spKey(it, model), x = speed[k] || { ms: 0, slow: 0, t: 0 }; if (ms == null) x.slow = (x.slow || 0) + 1; else { x.ms = x.ms ? Math.round(x.ms * 0.6 + ms * 0.4) : ms; x.slow = 0; } x.t = Date.now(); speed[k] = x; try { localStorage.setItem(SKEY, JSON.stringify(speed)); } catch (e) { /* ignore */ } }
   function speedRank(c, tier) { const x = speed[spKey(c.it, c.model)]; if (!x || Date.now() - x.t > 6 * 3600000) return tier === 'complex' ? 0 : 25000; if (x.slow) return tier === 'complex' ? (x.slow > 1 ? x.slow : 0) : 100000 * x.slow; return tier === 'complex' ? 0 : x.ms; }
   /** Bulk work: strong fast engines first, small ones next, the scarce top models last (kept for writing); one that just hung goes to the end. */
-  function bulkGroup(c) { const x = speed[spKey(c.it, c.model)]; return (A.providers && A.providers.avoid === c.it.provider ? 0.5 : 0) + ({ B: 0, C: 1, A: 2 }[c.grade] || 0) + (x && x.slow && Date.now() - x.t < 6 * 3600000 ? 3 : 0); }
+  function bulkGroup(c) { const x = speed[spKey(c.it, c.model)]; return (A.providers && A.providers.avoid === c.it.provider ? 0.5 : 0) + (c.it.provider === 'cohere' ? 2 : 0) + ({ B: 0, C: 1, A: 2 }[c.grade] || 0) + (x && x.slow && Date.now() - x.t < 6 * 3600000 ? 3 : 0); }
   /** The single entry point. Tries the best healthy model for the tier, fails over instantly, never silently downgrades writing. */
   async function askAI(prompt, o = {}) {
     const cfg = getCfg(); const tier = o.tier || 'default'; const list = candidates(cfg);
@@ -5934,7 +5934,7 @@ ${ex}`;
       if (cfg.smartRouting !== false) ready.sort((a, b) => (tier === 'quick' ? 0 : RANK[b.grade] - RANK[a.grade]));
       if (cfg.smartRouting !== false) ready.sort((a, b) => (tier === 'complex' ? RANK[b.grade] - RANK[a.grade] : bulkGroup(a) - bulkGroup(b)) || speedRank(a, tier) - speedRank(b, tier));
       ready.sort((a, b) => (a.it.keyless ? 1 : 0) - (b.it.keyless ? 1 : 0)); // keyed engines first, keyless only as the last net
-      for (const c of ready) {
+      for (const c of ready) { if (tooLarge && o.json && tier !== 'complex' && bulkGroup(c) >= 2) throw tooLarge; /* a careful engine only needs smaller portions: split instead of handing the work to a weaker judge */
         if (isDown(c.it, c.model)) continue;
         try { const t0 = Date.now(); const txt = await callOne(c.it, c.model, prompt, o);
           lastActiveProvider = `${pname(c.it.provider).split(' (')[0]} · ${c.model}`;
