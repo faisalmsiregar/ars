@@ -150,7 +150,7 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
 </head>
 <body>
 <header class="top"><div class="wrap">
-  <a class="brand" href="#home">Autonomous Research <span>Studio</span><small>v10.4</small></a>
+  <a class="brand" href="#home">Autonomous Research <span>Studio</span><small>v10.5</small></a>
   <nav aria-label="Navigasi utama">
     <a href="#home" data-nav="home">Beranda</a>
     <a href="#articles" data-nav="articles">Artikel Saya</a>
@@ -1540,6 +1540,7 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
       tool_error: [`${s} menolak permintaan: ${String(e && e.message || '').slice(0, 200)}`, 0, 0],
     };
     if (c && map[c]) return { code: c, msg: map[c][0], retryable: !!map[c][1], user: !!map[c][2], wait: e.retryAfterMs || e.retryMs };
+    if (['empty', 'server', 'network', 'timeout', 'ai_failed', 'model_missing', 'bad_request'].includes(c)) return { code: 'AI_TRANSIENT', msg: `Gangguan sementara mesin AI: ${String(e.message || c).slice(0, 200)}`, retryable: true, user: false, wait: 15000 };
     if (e instanceof SyntaxError || /JSON/.test(String(e && e.message))) return { code: 'AI_INVALID_OUTPUT', msg: 'Jawaban AI tidak berformat JSON yang valid; diminta ulang otomatis.', retryable: true, user: false };
     return { code: 'UNEXPECTED', msg: String((e && e.message) || e).slice(0, 300), retryable: false, user: false };
   }
@@ -1662,11 +1663,14 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
               log(P, P.blocker, 'warn'); await svc.save(P); upd(); return 'paused'; }
             a--; upd(); await sleep(Math.min(60000, d.wait || 30000)); continue; }
           if (d.user) { S.active = (S.active || 0) + (Date.now() - (S.runStart || Date.now())); S.runStart = null; S.state = 'blocked'; P.status = 'blocked'; P.blocker = d.msg; await svc.save(P); upd(); return 'blocked'; }
+          if (a === 3 && d.retryable && ['AI_TRANSIENT', 'AI_INVALID_OUTPUT', 'server_unavailable', 'upstream_error', 'too_large'].includes(d.code) && (P.heal || 0) < 5) { // v10.5: self-healing, at most 5 times per step
+            P.heal = (P.heal || 0) + 1; S.active = (S.active || 0) + (Date.now() - (S.runStart || Date.now())); S.runStart = null; S.state = 'paused'; P.status = 'paused'; P.pauseReason = 'usage_limit'; P.error = null; P.resumeHint = Date.now() + P.heal * 120000; P.blocker = d.msg;
+            log(P, `Pemulihan otomatis ${P.heal}/5: ${d.msg} Langkah ini dicoba lagi sendiri.`, 'warn'); await svc.save(P); upd(); return 'paused'; }
           if (!d.retryable || a === 3) { S.active = (S.active || 0) + (Date.now() - (S.runStart || Date.now())); S.runStart = null; S.state = 'failed'; P.status = 'failed'; P.error = `${stepLabel(P, id)} gagal: ${d.msg}`; await svc.save(P); upd(); return 'failed'; }
           upd(); await sleep(Math.min(60000, d.wait || 3000 * a * a));
         }
       }
-      S.limits = 0; P.pauseReason = null;
+      S.limits = 0; P.pauseReason = null; P.heal = 0;
       S.active = (S.active || 0) + (Date.now() - (S.runStart || Date.now())); S.runStart = null; S.state = 'done'; S.finished = Date.now(); P.prog = null; log(P, `Selesai: ${stepLabel(P, id)}`); await svc.save(P); upd();
     }
     P.status = 'done'; log(P, 'Penelitian selesai. Paket siap diunduh.'); await svc.save(P); upd(); return 'done';
@@ -1871,7 +1875,7 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
   }
   const norm = (a) => (a && VALID.includes(a.decision) ? { dec: a.decision, code: SCREEN_CODES.includes(a.code) ? a.code : (a.decision === 'include' ? 'INCLUDE' : 'OTHER'), reason: String(a.reason || '').slice(0, 200) } : null);
   STEPS.screen = async (P, svc, upd) => {
-    const pr = P.protocol, Q = screenPrompts(P), size = P.method === 'bibliometric' ? 25 : 15;
+    const pr = P.protocol, Q = screenPrompts(P), size = 30; // v10.5: fewer calls (free engines count requests); too big for an engine = split automatically
     P.screenA = P.screenA || {}; P.screenB = P.screenB || {};
     const item = (s) => ({ id: s.id, title: s.title, year: s.year, type: s.type, venue: s.venue, abstract: trim(s.abstract, 1500) || '(no abstract)' });
     const nb = Math.ceil(P.studies.length / size), doneB = () => Math.ceil(Object.keys(P.screenA).length / size) + Math.ceil(Object.keys(P.screenB).length / size);
@@ -1884,6 +1888,8 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
           catch (e) { if (e && e.code === 'too_large' && its.length > 1) { const h = Math.ceil(its.length / 2); log(P, `Batch skrining dipecah (${its.length} → ${h} + ${its.length - h}) agar muat di batas mesin AI.`); return [...await askSplit(its.slice(0, h)), ...await askSplit(its.slice(h))]; } throw e; } };
         const ans = await askSplit(items);
         const by = new Map(ans.map((a) => [String(a.id), a]));
+        const missed = items.filter((x) => !norm(by.get(x.id))); // a record the engine skipped is asked once more, not silently marked unsure
+        if (missed.length) for (const a of await askSplit(missed)) if (!norm(by.get(String(a.id)))) by.set(String(a.id), a);
         for (const s of batch) P[key][s.id] = norm(by.get(s.id)) || { dec: 'unsure', code: 'OTHER', reason: 'no decision returned' };
         await svc.save(P); upd();
       }
@@ -5654,7 +5660,7 @@ ${ex}`;
     openrouter: { name: 'OpenRouter (banyak model, ada yang gratis)', guess: ['deepseek/deepseek-chat-v3-0324:free'], link: 'https://openrouter.ai/keys' },
     openai: { name: 'OpenAI / ChatGPT API (berbayar)', guess: ['gpt-4o-mini'], link: 'https://platform.openai.com/api-keys' },
     anthropic: { name: 'Anthropic Claude API (berbayar)', guess: ['claude-sonnet-4-5'], link: 'https://console.anthropic.com/settings/keys' },
-    mistral: { name: 'Mistral AI (gratis, paket Experiment)', guess: ['mistral-large-latest', 'mistral-medium-latest', 'mistral-small-latest'], link: 'https://console.mistral.ai/api-keys' },
+    mistral: { name: 'Mistral AI (butuh saldo API)', guess: ['mistral-large-latest', 'mistral-medium-latest', 'mistral-small-latest'], link: 'https://console.mistral.ai/api-keys' },
     cohere: { name: 'Cohere (gratis, kunci Trial)', guess: ['command-a-03-2025'], link: 'https://dashboard.cohere.com/api-keys' },
   };
   const BASE = { groq: 'https://api.groq.com/openai/v1', openrouter: 'https://openrouter.ai/api/v1', openai: 'https://api.openai.com/v1', mistral: 'https://api.mistral.ai/v1', cohere: 'https://api.cohere.com/compatibility/v1', pollinations: 'https://text.pollinations.ai/openai' };
@@ -5695,8 +5701,8 @@ ${ex}`;
     if (provider === 'mistral' || /mistral/.test(s)) { if (/embed|moderation|ocr|codestral-embed/.test(s)) return null; if (/large|medium|magistral-medium/.test(s)) return 'A'; if (/small|saba|ministral-8b|magistral-small/.test(s)) return 'B'; if (/ministral|tiny|nemo/.test(s)) return 'C'; }
     if (provider === 'cohere' || /command/.test(s)) { if (/embed|rerank|vision|light/.test(s)) return /light/.test(s) ? 'C' : null; if (/command-a|command-r-plus/.test(s)) return 'A'; if (/command-r/.test(s)) return 'B'; return 'C'; }
     if (KEYLESS[provider]) return /embed|tts|audio|image|vision-only|whisper|guard|moderation/.test(s) ? null : 'B';
-    if (/embed|tts|audio|image|imagen|veo|vision-only|whisper|guard|moderation|realtime|transcribe|search-preview|computer-use|robotics/.test(s)) return null;
-    if (provider === 'gemini' || /google\/gemini/.test(s)) { if (/gemma/.test(s)) return 'C'; if (/flash-lite|nano/.test(s)) return 'C'; if (/pro/.test(s)) return 'A'; if (/flash/.test(s)) return 'B'; return 'C'; }
+    if (/embed|tts|audio|image|imagen|veo|vision-only|whisper|guard|moderation|realtime|transcribe|search-preview|computer-use|robotics|lyria|music|customtools|deep-research|antigravity/.test(s)) return null;
+    if (provider === 'gemini' || /google\/gemini/.test(s)) { if (/gemma/.test(s)) return 'C'; if (/flash-lite|nano/.test(s)) return 'C'; if (/pro/.test(s)) return 'A'; if (/flash|hydrogen/.test(s)) return 'B'; return 'C'; }
     if (provider === 'anthropic' || /anthropic\/|claude/.test(s)) { if (/opus|sonnet/.test(s)) return 'A'; if (/haiku/.test(s)) return 'B'; return 'B'; }
     if (/gpt-oss-(?:1\d\d)b|gpt-oss-120/.test(s)) return 'B'; if (/gpt-oss/.test(s)) return 'C';
     if (provider === 'openai' || /openai\//.test(s)) { if (/nano/.test(s)) return 'C'; if (/mini/.test(s)) return 'B'; if (/^(openai\/)?(gpt-[4-9]|o[1-9])/.test(s) && !/instruct|3\.5/.test(s)) return 'A'; return 'C'; }
@@ -5740,7 +5746,7 @@ ${ex}`;
     const want = tier === 'complex' ? ['A', 'B', 'C'] : tier === 'quick' ? ['B', 'C', 'A'] : ['B', 'A', 'C'];
     const scored = pool.map((id) => ({ id, g: grade(it.provider, id) })).filter((x) => x.g);
     const ranked = [];
-    for (const g of want) scored.filter((x) => x.g === g).sort((a, b) => vnum(b.id) - vnum(a.id) || (/latest|preview|exp/.test(a.id) - /latest|preview|exp/.test(b.id)) || a.id.length - b.id.length).slice(0, 4).forEach((x) => ranked.push({ model: x.id, grade: g }));
+    for (const g of want) scored.filter((x) => x.g === g).sort((a, b) => vnum(b.id) - vnum(a.id) || (/latest|preview|exp/.test(a.id) - /latest|preview|exp/.test(b.id)) || a.id.length - b.id.length).slice(0, 8).forEach((x) => ranked.push({ model: x.id, grade: g }));
     return opts && opts.all ? ranked : ranked.find((x) => !isDown(it, x.model)) || null;
   }
 
@@ -5757,11 +5763,19 @@ ${ex}`;
   }
   async function httpErr(res, provider) {
     const body = await res.text().catch(() => res.statusText); const b = plainMsg(body);
+    /* v10.5: Google writes "exceeded your current quota" for per-minute AND per-day limits. The structured details say which one it is
+       and how long to wait, so a one-minute limit no longer rests a model for hours. */
+    if (provider === 'Gemini' && res.status === 429) { let ds = []; try { const j = JSON.parse(body); ds = ((Array.isArray(j) ? j[0] : j).error || {}).details || []; } catch (x) { /* plain text */ }
+      const ids = ds.flatMap((x) => (x.violations || []).map((v) => String(v.quotaId || ''))), sec = parseFloat((ds.find((x) => x.retryDelay) || {}).retryDelay) || 0, day = ids.some((x) => /PerDay/i.test(x)), cap = ds.flatMap((x) => x.violations || []).filter((v) => /RequestsPerDay/i.test(v.quotaId || '')).map((v) => v.quotaValue).find(Boolean);
+      if (sec > 300) return err('quota_exhausted', `Gemini: jatah harian gratis model ini habis${cap ? ` (${cap} permintaan per hari)` : ''}.`, { retryMs: Math.min(sec * 1000 + 5000, 24 * 3600000) });
+      if (day) return err('quota_exhausted', 'Gemini: jatah harian gratis model ini habis.', { retryMs: 3600000 });
+      if (ids.length || sec) return err('rate_limited', 'Gemini: batas per menit tercapai; menunggu sebentar.', { retryMs: Math.max(5000, sec * 1000 + 1000) }); }
     // tokens-per-minute limit (Groq free: ~6–12K TPM). A request bigger than the whole limit can never pass: it must be split.
     const tpm = body.match(/tokens per minute[^]*?Limit:?\s*(\d+)[^]*?Requested:?\s*(\d+)/i);
     if (tpm && +tpm[2] > +tpm[1]) return err('too_large', `${provider}: satu permintaan (${tpm[2]} token) melebihi batas ${tpm[1]} token/menit; dipecah lebih kecil otomatis.`, { tokenLimit: +tpm[1] });
     if (res.status === 401 || res.status === 403 || /API key not valid|API_KEY_INVALID|invalid api key|invalid_api_key|Invalid API Key/i.test(body)) return err('bad_key', provider === 'Gemini' ? 'Kunci Gemini ditolak Google (tidak valid atau sudah dihapus). Buat kunci baru di aistudio.google.com/apikey, salin utuh tanpa spasi, tempel lagi, lalu Simpan.' : `${provider}: kunci API ditolak. Buat kunci baru di situs penyedia, salin utuh, tempel lagi, lalu Simpan.`);
-    if (res.status === 402 || /insufficient_quota|credit|billing|exceeded your current quota|per ?day|daily|PerDay|limit: ?0\b|free_tier.*limit|not available on the free tier/i.test(body)) return err('quota_exhausted', `${provider}: model ini tidak punya kuota (gratis) atau kuota hariannya habis.`);
+    if (res.status === 402) return err('quota_exhausted', `${provider}: kunci ini belum punya saldo atau paket API berbayar di situs penyedia.`);
+    if (/insufficient_quota|credit|billing|exceeded your current quota|per ?day|daily|PerDay|limit: ?0\b|free_tier.*limit|not available on the free tier/i.test(body)) return err('quota_exhausted', `${provider}: model ini tidak punya kuota (gratis) atau kuota hariannya habis.`);
     if (res.status === 429 || res.status === 529 || /overloaded|rate/i.test(body)) { const mm = body.match(/(?:retry|try again) in ([\d.]+)\s*(ms|s|m)\b/i); const ra = Number((res.headers && res.headers.get && res.headers.get('retry-after')) || 0) || (mm ? (+mm[1]) * (mm[2] === 'ms' ? 0.001 : mm[2] === 'm' ? 60 : 1) : 0); return err('rate_limited', `${provider}: batas per menit tercapai; menunggu ${ra ? Math.ceil(ra) + ' detik' : 'sebentar'}.`, { retryMs: ra ? Math.min(Math.ceil(ra * 1000) + 500, 300000) : 30000 }); }
     if (res.status === 413 || /too large|context length|context_length|maximum context|reduce the length|tokens per minute|TPM|request_too_large/i.test(body)) return err('too_large', `${provider}: permintaan terlalu besar untuk model ini; dicoba model lain.`);
     if (res.status === 404 || (res.status === 400 && /model/i.test(body))) return err('model_missing', `${provider}: ${b}`);
@@ -5769,7 +5783,7 @@ ${ex}`;
   }
   /* Free tiers allow only a few requests per minute. Calls to the same key are spaced out, every call has a time limit
      (a stalled connection on a tablet would otherwise hang the run forever), and Retry-After from the provider is honoured. */
-  const GAP = { gemini: 4500, groq: 2200, openrouter: 3500, openai: 300, anthropic: 300, mistral: 1300, cohere: 6500, pollinations: 46000 }; const lastCall = new Map();
+  const GAP = { gemini: 4500, groq: 6200, openrouter: 3500, openai: 300, anthropic: 300, mistral: 1300, cohere: 6500, pollinations: 46000 }; const lastCall = new Map();
   async function pace(it) { const k = keyOf(it), wait = (lastCall.get(k) || 0) + (GAP[it.provider] || 0) - Date.now(); if (wait > 0) await new Promise((r) => setTimeout(r, wait)); lastCall.set(k, Date.now()); }
   async function aiFetch(url, init, o) { const ac = new AbortController(), ms = (o && o.timeoutMs) || (o && o.tier === 'complex' ? 240000 : 120000), t = setTimeout(() => ac.abort(), ms);
     try { return await fetch(url, { ...init, signal: ac.signal }); }
@@ -5816,13 +5830,13 @@ ${ex}`;
     if (cfg.keyless === true) for (const [p, v] of Object.entries(KEYLESS)) list.push({ provider: p, apiKey: v.apiKey || 'keyless', model: '', keyless: true });
     return list;
   }
-  const HKEY = 'ars_health_v9';
+  const HKEY = 'ars_health_v10'; // new name: marks written by the older, wrong limit reader are dropped
   try { const saved = JSON.parse(localStorage.getItem(HKEY) || '{}'); for (const [k, v] of Object.entries(saved)) if (v.until > Date.now() && v.code === 'quota_exhausted') health.set(k, v); } catch (e) { /* none */ }
   function persistHealth() { try { const o = {}; for (const [k, v] of health) if (v.code === 'quota_exhausted' && v.until > Date.now() && v.until !== Infinity) o[k] = v; localStorage.setItem(HKEY, JSON.stringify(o)); } catch (e) { /* ignore */ } }
   function markDown(it, e) {
     const k = keyOf(it), now = Date.now(), c = e && e.code;
-    const until = c === 'bad_key' ? Infinity : c === 'quota_exhausted' ? now + (it.provider === 'claude_artifact' ? 3600000 : 6 * 3600000) : c === 'rate_limited' ? now + ((e && e.retryMs) || 60000) : c === 'too_large' ? now + 600000 : c === 'timeout' ? now + 30000 : c === 'network_blocked' ? Infinity : c === 'model_missing' ? now + 12 * 3600000 : now + 20000;
-    health.set(KEYWIDE.includes(c) || it.provider === 'claude_artifact' ? k : `${k}|${it._model || ''}`, { until, why: (e && e.message) || String(e), code: c });
+    const until = c === 'bad_key' ? Infinity : c === 'quota_exhausted' ? now + Math.min((e && e.retryMs) || 3600000, 3600000) : c === 'rate_limited' ? now + ((e && e.retryMs) || 60000) : c === 'too_large' ? now + 600000 : c === 'timeout' ? now + 30000 : c === 'network_blocked' ? Infinity : c === 'model_missing' ? now + 12 * 3600000 : now + 20000;
+    health.set(KEYWIDE.includes(c) || it.provider === 'claude_artifact' ? k : `${k}|${it._model || ''}`, { until, why: (e && e.message) || String(e), code: c, back: c === 'quota_exhausted' && e.retryMs > 3600000 ? now + e.retryMs : until });
     persistHealth();
   }
   /** The single entry point. Tries the best healthy model for the tier, fails over instantly, never silently downgrades writing. */
@@ -5836,7 +5850,7 @@ ${ex}`;
       for (const it of list) { const h = health.get(keyOf(it)); if (h && h.until > now && (KEYWIDE.includes(h.code) || it.provider === 'claude_artifact')) continue;
         if (it.keyless && tier === 'complex') continue;
         let ms; try { ms = it.provider === 'claude_artifact' ? [{ model: 'claude', grade: 'A' }] : (await pickModel(it, tier, { all: true })).filter((x) => !isDown(it, x.model)); } catch (e) { ms = []; }
-        let n = 0; for (const pm of ms) { if (tier === 'complex' && pm.grade === 'C') { weakOnly = true; continue; } strongSeen = true; if (n++ < 3) ready.push({ it, ...pm }); } }
+        let n = 0; for (const pm of ms) { if (tier === 'complex' && pm.grade === 'C') { weakOnly = true; continue; } strongSeen = true; if (n++ < 14) ready.push({ it, ...pm }); } }
       if (cfg.smartRouting !== false) ready.sort((a, b) => (tier === 'quick' ? 0 : RANK[b.grade] - RANK[a.grade]));
       ready.sort((a, b) => (a.it.keyless ? 1 : 0) - (b.it.keyless ? 1 : 0)); // keyed engines first, keyless only as the last net
       for (const c of ready) {
@@ -6189,7 +6203,9 @@ ${ex}`;
     return null;
   }
   function resetHealth() { for (const [k, v] of [...health]) if (v.code !== 'bad_key') health.delete(k); persistHealth(); }
-  A.providers = { PRESETS, KEYLESS, resetHealth, detectKey, getCfg, saveCfg, askAI, getLastActive: () => lastActiveProvider, status, testKey, grade, pickModel, usage, insideClaude, oa, pm, crossref, epmc, eric, doaj, s2 };
+  /** Engines that are resting now: [{ name, models, until }] (until = the earliest one that comes back). */
+  function resting() { const now = Date.now(); return candidates(getCfg()).map((it) => { const hs = [...health.entries()].filter(([k, v]) => k.startsWith(keyOf(it)) && v.until > now && ['quota_exhausted', 'rate_limited'].includes(v.code)); return hs.length ? { name: pname(it.provider).split(' (')[0], models: hs.length, until: Math.min(...hs.map(([, v]) => v.back || v.until)) } : null; }).filter(Boolean); }
+  A.providers = { resting, PRESETS, KEYLESS, resetHealth, detectKey, getCfg, saveCfg, askAI, getLastActive: () => lastActiveProvider, status, testKey, grade, pickModel, usage, insideClaude, oa, pm, crossref, epmc, eric, doaj, s2 };
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 
 </script>
@@ -6692,8 +6708,8 @@ ${ex}`;
     const ORD = { gemini: 1, mistral: 2, anthropic: 3, openai: 4, cohere: 5, groq: 6, openrouter: 7 }; pool.sort((a, b) => (ORD[a.provider] || 9) - (ORD[b.provider] || 9));
     A.providers.saveCfg({ ...cfg0, provider: pool[0] ? pool[0].provider : 'gemini', apiKey: pool[0] ? pool[0].apiKey : '', model: '', pool: pool.slice(0, 8) }); return added; }
   /** Key box shown right where the work stopped: paste, test, save, continue. Rejected keys are never saved. */
-  function keyPanel() { return `<div class="card" style="margin-top:14px" id="keybox"><h2 style="font-size:20px;margin-top:0">Isi kunci AI, lalu artikel berjalan sendiri</h2>
-    <ol style="font-size:15px;line-height:1.7;margin:0 0 10px;padding-left:22px"><li>Buka <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google AI Studio</a>, tekan <b>Create API key</b>, lalu salin kuncinya (gratis).</li><li>Tempel di kotak ini. Pengujian, penyimpanan dan kelanjutan artikel berjalan otomatis.</li></ol>
+  function keyPanel(extra) { return `<div class="card" style="margin-top:14px" id="keybox"><h2 style="font-size:20px;margin-top:0">${extra ? 'Tambah mesin AI kedua agar tidak berhenti' : 'Isi kunci AI, lalu artikel berjalan sendiri'}</h2>
+    <ol style="font-size:15px;line-height:1.7;margin:0 0 10px;padding-left:22px">${extra ? '<li><b>Paling ampuh, untuk pelanggan Google AI Pro/Ultra:</b> buka <a href="https://aistudio.google.com/" target="_blank" rel="noopener">AI Studio</a>, tekan <b>Claim monthly credits</b>, dan pasang ke project kunci Anda. Batas gratis harian lalu tidak berlaku. Google meminta saldo awal minimal 5 dolar. Setelah itu tekan Coba lanjutkan sekarang.</li><li><b>Tambahan gratis:</b> buat kunci di <a href="https://console.groq.com/keys" target="_blank" rel="noopener">Groq</a>, lalu tempel di kotak ini. Cukup untuk membantu skrining, tetapi jatah hariannya kecil.</li></ol>' : `<li>Buka <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google AI Studio</a>, tekan <b>Create API key</b>, lalu salin kuncinya (gratis).</li><li>Tempel di kotak ini. Pengujian, penyimpanan dan kelanjutan artikel berjalan otomatis.</li></ol>`}
     <textarea id="kb-text" rows="2" autocomplete="off" spellcheck="false" aria-label="Tempel kunci AI" style="width:100%;font-family:monospace;font-size:14px" placeholder="Tempel kunci di sini"></textarea>
     <div class="row" style="gap:8px;margin-top:8px;flex-wrap:wrap"><button class="btn" type="button" id="kb-go">Uji &amp; lanjutkan</button><label class="btn alt" style="cursor:pointer">Ambil dari file cadangan kunci<input type="file" id="kb-file" accept=".json,application/json" hidden></label></div>
     <p style="font-size:13px;color:var(--mute);margin:8px 0 0">Sudah punya kunci di tablet? Di sana buka Pengaturan, tekan Unduh cadangan kunci, lalu ambil filenya di sini. Kunci hanya tersimpan di browser perangkat ini.</p>
@@ -6786,12 +6802,12 @@ ${ex}`;
       <h1 style="font-size:clamp(26px,3.6vw,40px)">${esc(titleOf(P))}</h1>
       <p class="lede">${P.finalTitle ? `<small style="color:var(--mute)">Judul akhir disusun dari hasil penelitian. Topik awal:</small> ` : ''}${esc(P.topic)}</p>
       <div class="row">${controls(P)}</div>
-      ${P.blocker ? (P.pauseReason === 'usage_limit' && P.status === 'paused' ? limitNotice(P) : P.status === 'blocked' && NEEDS_KEY.test(P.blocker) && !A.providers.insideClaude() ? keyPanel() : `<div class="notice claret"><b>Perlu tindakan Anda.</b> ${esc(P.blocker)}</div>`) : ''}${P.error ? `<div class="notice claret">${esc(P.error)}</div>` : ''}
+      ${P.pauseReason === 'usage_limit' && P.status === 'paused' && !P.elsewhere ? limitNotice(P) : P.blocker ? (P.status === 'blocked' && NEEDS_KEY.test(P.blocker) && !A.providers.insideClaude() ? keyPanel() : `<div class="notice claret"><b>Perlu tindakan Anda.</b> ${esc(P.blocker)}</div>`) : ''}${P.error ? `<div class="notice claret">${esc(P.error)}</div>` : ''}
     </div></section>
     <section class="band"><div class="wrap grid2">
       <aside class="card"><h2 style="font-size:19px">Alur kerja ${esc(m.short)}</h2>${methodProfileHTML(P)}<ol class="ledger">${A.stepsOf(P).map((k) => { const st = (P.steps && P.steps[k]) || { state: 'pending' }; const last = (st.diag || []).slice(-1)[0];
         return `<li class="${esc(st.state)}"><span class="dot" aria-hidden="true"></span><div><b>${esc(A.stepLabel(P, k))}</b><small>${esc(stepState[st.state] || st.state)}${st.attempts > 1 ? ` · ${st.attempts} percobaan` : ''}</small>${last && st.state !== 'done' ? `<small class="s-failed">${esc(last.msg)}</small>` : ''}</div></li>`; }).join('')}</ol></aside>
-      <div class="card">${progressHTML(P)}${P.status === 'gate' ? gatePanel(P) : ''}
+      <div class="card">${progressHTML(P)}${S.running.get(P.id) && oneEngine() ? '<div class="notice warn" style="font-size:14px"><b>Baru satu mesin AI.</b> Kuota gratis satu mesin biasanya tidak cukup untuk satu artikel penuh. <a href="#settings">Tambah kunci Groq</a>, atau pasang kredit API bulanan Google AI Ultra/Pro di AI Studio; proses ini tetap berjalan.</div>' : ''}${P.status === 'gate' ? gatePanel(P) : ''}
         <div class="tabs" role="tablist">${[['live', 'Progres'], ['evidence', 'Bukti'], ['analysis', 'Analisis'], ['ms', 'Naskah'], ['dl', 'Unduhan']].map(([k, l]) => `<button role="tab" data-tab="${k}" aria-selected="${tab === k}">${l}</button>`).join('')}</div>
         <div id="tabbody">${tabBody(P, tab)}</div></div>
     </div></section>`;
@@ -6801,12 +6817,13 @@ ${ex}`;
   }
   function limitNotice(P) {
     const at = P.resumeAt ? new Date(P.resumeAt).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) : null;
-    return `<div class="notice warn" id="limitnote"><b>Dijeda aman: batas pemakaian sementara AI tercapai.</b> Semua pekerjaan yang sudah selesai tersimpan dan tidak akan diulang.
+    return `<div class="notice warn" id="limitnote"><b>${P.heal ? 'Dijeda sebentar: ada gangguan, sedang dipulihkan otomatis.' : 'Dijeda aman: batas pemakaian AI tercapai.'}</b> Semua pekerjaan yang sudah selesai tersimpan dan tidak akan diulang.
       <ul style="margin:8px 0 10px;padding-left:20px"><li>${at ? `Studio mencoba melanjutkan sendiri sekitar pukul <b>${esc(at)}</b> selama halaman ini terbuka.` : 'Buka halaman ini; studio akan mencoba melanjutkan sendiri secara berkala.'}</li>
       ${P.blocker ? `<li>Penyebab: ${esc(String(P.blocker).replace(/[{}"\\]/g, ' ').slice(0, 260))}</li>` : ''}
-      <li>Paling ampuh agar tidak berhenti: tambahkan kunci gratis <b>Mistral</b> (kuota sangat besar) dan <b>Gemini</b> di menu <b>Pengaturan</b>. Groq gratis cepat tetapi jatah hariannya kecil.</li></ul>
-      <div class="row"><button class="btn" data-act="resume">Coba lanjutkan sekarang</button><button class="btn alt" data-dl="proj"><b>Unduh file proyek</b> <small>(.ars.json)</small></button></div></div>`;
+      ${A.providers.resting().map((r) => `<li>${esc(r.name)}: ${r.models} model istirahat, yang tercepat pulih ${esc(new Date(r.until).toLocaleString('id-ID', { weekday: 'long', hour: '2-digit', minute: '2-digit' }))}.</li>`).join('')}</ul>
+      <div class="row"><button class="btn" data-act="resume">Coba lanjutkan sekarang</button><button class="btn alt" data-dl="proj"><b>Unduh file proyek</b> <small>(.ars.json)</small></button></div></div>${A.providers.insideClaude() ? '' : keyPanel(true)}`;
   }
+  const oneEngine = () => !A.providers.insideClaude() && new Set((A.providers.getCfg().pool || []).filter((x) => x && x.apiKey).map((x) => x.provider)).size === 1;
   function controls(P) {
     const run = S.running.get(P.id);
     const b = [];
@@ -7305,7 +7322,7 @@ ${ex}`;
     if (t.dataset.filter) { S.tab[P.id + ':f'] = t.dataset.filter; $('#tabbody').innerHTML = tabBody(P, 'evidence'); return; }
     if (t.dataset.dl) { doDownload(P, t.dataset.dl, t); return; }
     const a = t.dataset.act;
-    if (a === 'resume') { clearTimeout(S.auto.get(P.id)); S.auto.delete(P.id); P.resumeAt = null; start(P); renderProject(P, true); }
+    if (a === 'resume') { if (A.providers.resetHealth) A.providers.resetHealth(); clearTimeout(S.auto.get(P.id)); S.auto.delete(P.id); P.resumeAt = null; start(P); renderProject(P, true); }
     else if (a === 'rmimport') { const i = +t.dataset.i, x = (P.imports || [])[i]; if (!x) return; P.imports.splice(i, 1); (P.events = P.events || []).push({ t: Date.now(), level: 'info', msg: `Impor dihapus sebelum pencarian: ${x.file} (${x.n} rekaman).` }); saveProject(P); renderProject(P, true); }
     else if (a === 'undorm') { const ms = P.manuscript, a2 = ms && ms.audit, e2 = a2 && (a2.autoRemoved || [])[+t.dataset.i]; if (!e2 || e2.undone) return;
       if (A.undoRemoval(ms, e2)) { e2.undone = Date.now(); (P.events = P.events || []).push({ t: Date.now(), level: 'info', msg: `Teks yang dihapus otomatis dikembalikan (${e2.where}).` }); saveProject(P); renderProject(P, true); } }
@@ -7451,10 +7468,10 @@ ${ex}`;
           <div id="qk-msg" style="font-size:14px;margin-top:8px"></div>
         </div>
         ${pool.slice(0, 8).map(slotHTML).join('')}
-        <p style="font-size:12.5px;color:var(--mute);margin:2px 0 10px">Tips kuota gratis: setiap kunci Gemini dari <b>project Google berbeda</b> punya kuota sendiri. Kombinasi gratis terbaik untuk MatePad: <b>Gemini</b> (2–3 kunci dari project berbeda) + <b>Mistral</b> (paket Experiment, model besar untuk menulis) + <b>Groq</b> (cepat untuk skrining) + <b>Cohere</b> (Trial). Semuanya gratis dan sudah teruji bisa dipanggil langsung dari Chrome.</p>
-        <label style="display:flex;gap:8px;align-items:center;font-size:14px;margin:6px 0;cursor:pointer"><input type="checkbox" id="use-keyless" ${cfg.keyless === true ? 'checked' : ''}> <span><b>Cadangan darurat tanpa kunci</b> (Pollinations; mati secara bawaan): hanya 1 jawaban per 45 detik, sangat lambat — dipakai hanya untuk skrining saat semua kunci habis, tidak pernah untuk menulis naskah. Lebih baik tambah kunci gratis Mistral/Groq/Cohere.</span></label>
+        <p style="font-size:12.5px;color:var(--mute);margin:2px 0 10px">Catatan kuota (Desember 2026): Gemini gratis dibatasi per model per hari, terlalu kecil untuk satu artikel penuh. Pelanggan Google AI Pro/Ultra bisa mengklaim kredit API bulanan di AI Studio. Groq dan Cohere punya jatah gratis kecil. Mistral tidak lagi menyediakan API pada paket gratis.</p>
+        <label style="display:flex;gap:8px;align-items:center;font-size:14px;margin:6px 0;cursor:pointer"><input type="checkbox" id="use-keyless" ${cfg.keyless === true ? 'checked' : ''}> <span><b>Cadangan darurat tanpa kunci</b> (Pollinations; mati secara bawaan): hanya 1 jawaban per 45 detik, sangat lambat — dipakai hanya untuk skrining saat semua kunci habis, tidak pernah untuk menulis naskah. Lebih baik tambah kunci Groq atau Cohere.</span></label>
         <label style="display:flex;gap:8px;align-items:center;font-size:14px;margin:10px 0 6px;cursor:pointer"><input type="checkbox" id="smart-route" ${cfg.smartRouting !== false ? 'checked' : ''}> <b>Smart Routing Otomatis:</b> pilih model terkuat (mis. GPT-4o / Gemini Pro / Claude) untuk penulisan naskah, dan model tercepat (Groq / Gemini Flash) untuk skrining.</label>
-        <p style="font-size:12.5px;color:var(--mute);margin:4px 0 12px">Ambil API Key: <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google Gemini (Gratis)</a> · <a href="https://console.groq.com/keys" target="_blank" rel="noopener">Groq (Gratis)</a> · <a href="https://platform.openai.com/api-keys" target="_blank" rel="noopener">OpenAI / ChatGPT API</a> · <a href="https://openrouter.ai/keys" target="_blank" rel="noopener">OpenRouter</a> · <a href="https://console.mistral.ai/api-keys" target="_blank" rel="noopener">Mistral (Gratis)</a> · <a href="https://dashboard.cohere.com/api-keys" target="_blank" rel="noopener">Cohere (Gratis)</a>. <i>Catatan: langganan ChatGPT Plus di web terpisah dari saldo OpenAI API (platform.openai.com).</i></p>
+        <p style="font-size:12.5px;color:var(--mute);margin:4px 0 12px">Ambil API Key: <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google Gemini (Gratis)</a> · <a href="https://console.groq.com/keys" target="_blank" rel="noopener">Groq (Gratis)</a> · <a href="https://platform.openai.com/api-keys" target="_blank" rel="noopener">OpenAI / ChatGPT API</a> · <a href="https://openrouter.ai/keys" target="_blank" rel="noopener">OpenRouter</a> · <a href="https://console.mistral.ai/api-keys" target="_blank" rel="noopener">Mistral (berbayar)</a> · <a href="https://dashboard.cohere.com/api-keys" target="_blank" rel="noopener">Cohere (Gratis)</a>. <i>Catatan: langganan ChatGPT Plus di web terpisah dari saldo OpenAI API (platform.openai.com).</i></p>
         <label style="display:flex;gap:8px;align-items:center;font-size:14px;margin:6px 0;cursor:pointer"><input type="checkbox" id="use-claude" ${cfg.useClaude !== false ? 'checked' : ''}> Pakai Claude dari akun claude.ai lebih dulu bila web dibuka di dalam Claude (di Chrome mandiri diabaikan)</label>
         <div style="margin:8px 0 12px"><label class="f" for="api-email" style="font-size:13.5px">Email untuk layanan data ilmiah (opsional)</label><input type="text" id="api-email" inputmode="email" value="${esc(cfg.email || '')}" placeholder="nama@kampus.ac.id — membuat OpenAlex/Crossref lebih stabil"></div>
         <div class="row"><button class="btn" type="submit">Simpan Pool AI</button><button class="btn alt" type="button" id="ai-check">Uji semua kunci</button><span id="ai-saved" class="lede" style="margin:0;font-size:14px"></span></div>
