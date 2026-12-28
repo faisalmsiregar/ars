@@ -150,7 +150,7 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
 </head>
 <body>
 <header class="top"><div class="wrap">
-  <a class="brand" href="#home">Autonomous Research <span>Studio</span><small>v11.4</small></a>
+  <a class="brand" href="#home">Autonomous Research <span>Studio</span><small>v12.0</small></a>
   <nav aria-label="Navigasi utama">
     <a href="#home" data-nav="home">Beranda</a>
     <a href="#articles" data-nav="articles">Artikel Saya</a>
@@ -1560,6 +1560,7 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
   const LIMIT_CODES = ['rate_limited', 'quota_exceeded', 'quota_exhausted', 'usage_limit', 'usage_limit_reached', 'overloaded', 'too_many_requests'];
   const isLimit = (e, d) => LIMIT_CODES.includes(d && d.code) || LIMIT_CODES.includes(e && e.code) || /usage limit|rate limit|quota|kuota|batas pemakaian|batas\/kuota|too many requests/i.test(String((e && e.message) || ''));
   async function askJSON(svc, prompt, tier, validate) {
+    if (svc.stopped && svc.stopped()) throw new StepError('PAUSED', 'Dijeda oleh peneliti.', { user: true });
     let last;
     for (let i = 0; i < 2; i++) {
       const text = await svc.ai.ask(i ? prompt + `\n\nYour previous answer was invalid (${last}). Return ONLY valid JSON.` : prompt, { tier, json: true });
@@ -1630,6 +1631,7 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
 
   // ------------------------------------------------------------------ orchestration
   async function run(P, svc, hooks = {}) {
+    svc = Object.assign(Object.create(svc), { stopped: hooks.stop }); // the pause button works between AI calls, not only between steps
     const upd = () => hooks.update && hooks.update(P);
     if (P.method === 'conceptual' && !P.wf && !Object.keys(P.steps || {}).length) P.wf = 'c2'; // new conceptual projects use the A–K workflow
     const steps = stepsOf(P);
@@ -1653,6 +1655,7 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
         S.attempts++;
         try { if (id === 'write' && A.autoATM) await A.autoATM(P, svc, upd); await STEPS[id](P, svc, upd); await stageCheck(P, id, svc); ok = true; }
         catch (e) {
+          if (e && e.code === 'PAUSED') { S.active = (S.active || 0) + (Date.now() - (S.runStart || Date.now())); S.runStart = null; S.state = 'paused'; S.attempts = Math.max(0, S.attempts - 1); P.status = 'paused'; P.pauseReason = null; log(P, 'Dijeda oleh peneliti; pekerjaan yang selesai tersimpan.'); await svc.save(P); upd(); return 'paused'; }
           const d = classify(e); S.diag.push({ t: Date.now(), attempt: a, code: d.code, msg: d.msg }); log(P, `${stepLabel(P, id)}: ${d.msg}`, 'warn');
           // usage limits: wait once (as long as the service asks, at most 60 s); if the limit persists, save and pause instead of
           // burning attempts and marking the project failed. Completed work is kept; "Lanjutkan" resumes from this step.
@@ -1686,6 +1689,15 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
   // ------------------------------------------------------------------ STEPS
   const STEPS = {};
 
+  /* v12.0: topics that join two literatures. One study rarely covers both, so each literature is a strand with its own search and a study
+     qualifies by meeting the common criteria plus AT LEAST ONE strand; the review then maps what lies between them. */
+  const STRANDED = ['scoping', 'slr', 'narrative'];
+  const cleanQ = (q) => String(q || '').replace(/[“”]/g, '"').replace(/\*/g, '').replace(/\s+/g, ' ').trim(); // OpenAlex has no wildcards: "river child*" finds nothing
+  const joinQ = (L) => L.map((q) => `(${q})`).join(' OR ');
+  const strandQueries = (pr) => { const L = (pr.strands || []).map((x) => x.openalex_query).filter(Boolean); return L.length > 1 && joinQ(L) === pr.openalex_query ? L : [pr.openalex_query]; };
+  A.applyStrands = (p) => { p.openalex_query = cleanQ(p.openalex_query); const L = (Array.isArray(p.strands) ? p.strands : []).filter((x) => x && x.name && x.definition && x.openalex_query).slice(0, 3).map((x) => ({ ...x, openalex_query: cleanQ(x.openalex_query) }));
+    if (L.length < 2) { p.strands = null; return p; } p.strands = L; p.openalex_query = joinQ(L.map((x) => x.openalex_query));
+    p.inclusion = [...(p.inclusion || []).filter((x) => !/^Addresses at least one evidence strand/.test(x)), `Addresses at least one evidence strand (one is enough): ${L.map((x, i) => `(${'ABC'[i]}) ${x.name}: ${x.definition}`).join(' ')}`]; return p; };
   STEPS.plan = async (P, svc) => {
     const m = METHODS[P.method];
     const extra = {
@@ -1699,11 +1711,13 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
       (P.notes ? `Researcher notes: ${P.notes}\n` : '') +
       `Return ONLY JSON with these fields:\n{"title": working manuscript title (English, specific, no colon-free hype),\n"question": the review question,\n${extra}\n${extra2}` +
       `"method_fit": {"fit": "good"|"questionable"|"poor" (does a ${m.label} suit this topic and question?), "reason": one sentence, "better_alternative": null or one of "Systematic Literature Review","Scoping Review","Bibliometric Analysis","Meta-analysis","Conceptual / Theoretical Review"},\n` +
+      (STRANDED.includes(P.method) ? `"strands": normally null. Give 2 or 3 strands ONLY when the topic joins literatures that are rarely studied together in ONE paper (for example community swimming skills of children AND talent identification in sport): [{"name": short label, "definition": one sentence saying what a study must address to belong here, "openalex_query": Boolean query for this strand alone, 2 or 3 concept groups joined by AND, max 6 terms per group, phrases in double quotes, no wildcards}],\n"criteria rules": do not output this field; each inclusion criterion must be checkable on ONE study from its title and abstract; do not demand that one study covers every part of the topic, because criteria are combined with AND; put strand-specific content in strands, not in inclusion; avoid narrowing by document type or setting unless the question needs it,\n` : '') +
       `"inclusion": [criteria], "exclusion": [criteria], "years_from": int, "years_to": int,\n` +
       `"openalex_query": a SENSITIVE but specific Boolean query for OpenAlex title/abstract search, built like the search of a published review: one concept group for the population/setting AND one for the core concept/intervention (add a third group only when these two are not specific to the topic); NEVER add a group that lists outcomes, sub-domains or applications (it silently removes relevant studies); synonyms, spelling variants and abbreviations joined by OR inside parentheses (up to 8 per group), phrases in double quotes; never a single broad word such as drowning, children, intervention or education alone as a whole group; NOT terms only for clearly confusable literatures; no field tags, no wildcards,\n` +
       `"pubmed_query": the same concept groups as a PubMed query using [tiab] and MeSH terms; ALWAYS provide it when the topic touches health, sport, exercise, physical education, motor behaviour or physiology (these fields are indexed in MEDLINE); null only for topics wholly outside these fields,\n"biomedical": boolean,\n` +
       `"keywords": [5-6 manuscript keywords],\n"rationale": 2-3 sentences on why this question matters (no statistics)}\nBe precise. Do not invent data.`;
     const p = await askJSON(svc, prompt, 'default', (v) => (!v.openalex_query ? 'missing openalex_query' : !v.question ? 'missing question' : !(v.inclusion || []).length && P.method !== 'bibliometric' ? 'missing inclusion' : null));
+    delete p['criteria rules']; if (STRANDED.includes(P.method)) { A.applyStrands(p); if (p.strands) log(P, `Topik menggabungkan ${p.strands.length} jalur bukti: ${p.strands.map((x) => x.name).join('; ')}. Studi cukup memenuhi salah satu.`); } else p.openalex_query = cleanQ(p.openalex_query);
     p.years_from = +p.years_from || 2000; p.years_to = +p.years_to || new Date().getFullYear() - 1;
     if (P.method === 'bibliometric' || P.method === 'bslr') p.years_to = Math.min(p.years_to, new Date().getFullYear() - 1); // incomplete current year excluded
     // question framework fixed by method (historical error: scoping forced into PICO): the model may return extra fields, the method decides
@@ -1711,7 +1725,7 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
     else if (P.method === 'meta') p.framework = { name: 'PICO', elements: p.pico || null, justification: 'pooled effect estimates require a defined population, intervention, comparator and outcome' };
     else if (P.method === 'bibliometric' || P.method === 'conceptual') delete p.framework;
     P.protocol = { ...p, approved: false, created: Date.now() };
-    await priorReviews(P, svc, p.openalex_query, p.pcc || p.framework || p.pico || p.constructs || p.analysis_focus || {});
+    await priorReviews(P, svc, strandQueries(P.protocol)[0], p.pcc || p.framework || p.pico || p.constructs || p.analysis_focus || {});
   };
   /** Existing reviews on the same topic (risk of duplication, basis for any novelty claim): OpenAlex, document type review. */
   async function priorReviews(P, svc, query, scope) {
@@ -1752,26 +1766,41 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
     let pages = P.method === 'conceptual' ? 2 : 4;
     pr.searchHistory = pr.searchHistory || [];
     if (review) {
-      const pv = await oaSearch(svc, { query: pr.openalex_query, search_in: 'title_and_abstract', from_year: pr.years_from, to_year: pr.years_to, types, limit: 1 });
-      const hits = +pv.total_results || 0, tries = pr.searchHistory.filter((h) => h.action !== 'kept').length;
+      const each = []; for (const q of strandQueries(pr)) { const pv = await oaSearch(svc, { query: q, search_in: 'title_and_abstract', from_year: pr.years_from, to_year: pr.years_to, types, limit: 1 }); each.push(+pv.total_results || 0); }
+      const hits = each.reduce((a, b) => a + b, 0), tries = pr.searchHistory.filter((h) => h.action !== 'kept').length;
       if (tries < 2 && (hits < MIN || hits > 2500)) {
         const wide = hits < MIN;
-        const b = await askJSON(svc, `You are an information specialist refining the search for a ${METHODS[P.method].label}.\nQuestion: ${pr.question}\nCurrent OpenAlex Boolean query (title/abstract): ${pr.openalex_query}\nIt returned ${hits} records for ${pr.years_from}-${pr.years_to}; a ${METHODS[P.method].label} on this question normally screens ${MIN}-2500 records.\n${wide ? 'The query is too RESTRICTIVE. Widen it the way published reviews do: keep one group for the population/setting and one for the core concept, REMOVE any group that lists outcomes, sub-domains or applications, add synonyms, spelling variants and abbreviations to each remaining group, and drop NOT terms that are not clearly needed.' : 'The query is too BROAD. Make it more specific: replace generic words with topic-specific phrases or add one concept group that the question requires; do not add outcome lists.'}\nReturn ONLY JSON {"openalex_query": new Boolean query (same syntax rules: phrases in double quotes, OR inside parentheses, AND between groups, no field tags, no wildcards), "pubmed_query": the same groups for PubMed with [tiab] and MeSH, or null, "change": one sentence describing what was changed and why}`, 'default', (v) => (v.openalex_query && v.openalex_query !== pr.openalex_query ? null : 'missing or unchanged openalex_query'));
+        const b = await askJSON(svc, `You are an information specialist refining the search for a ${METHODS[P.method].label}.\nQuestion: ${pr.question}\nCurrent OpenAlex Boolean query (title/abstract): ${pr.openalex_query}\nIt returned ${hits} records for ${pr.years_from}-${pr.years_to}; a ${METHODS[P.method].label} on this question normally screens ${MIN}-2500 records.\n${wide ? 'The query is too RESTRICTIVE (often because of wildcards, which OpenAlex does not support, or long exact phrases). Widen it the way published reviews do: keep one group for the population/setting and one for the core concept, REMOVE any group that lists outcomes, sub-domains or applications, add synonyms, spelling variants and abbreviations to each remaining group, and drop NOT terms that are not clearly needed.' : 'The query is too BROAD. Make it more specific: replace generic words with topic-specific phrases or add one concept group that the question requires; do not add outcome lists.'}\nRules: no wildcards (*); terms for WHO is studied and terms for WHERE they live are different concepts and must never be put in the same OR group; never use single general words such as river, stream, coast, beach, children or youth as alternatives to each other; max 8 terms per group.\nReturn ONLY JSON {"openalex_query": new Boolean query (same syntax rules: phrases in double quotes, OR inside parentheses, AND between groups, no field tags, no wildcards), "pubmed_query": the same groups for PubMed with [tiab] and MeSH, or null, "change": one sentence describing what was changed and why}`, 'default', (v) => (v.openalex_query && v.openalex_query !== pr.openalex_query ? null : 'missing or unchanged openalex_query'));
         pr.searchHistory.push({ query: pr.openalex_query, hits, action: wide ? 'widened' : 'narrowed', change: b.change || null, date: new Date().toISOString().slice(0, 10) });
-        pr.openalex_query = b.openalex_query; if (b.pubmed_query) pr.pubmed_query = b.pubmed_query;
+        pr.openalex_query = cleanQ(b.openalex_query); pr.strandsMerged = !!pr.strands; if (b.pubmed_query) pr.pubmed_query = b.pubmed_query;
         log(P, `Query ${wide ? 'terlalu sempit' : 'terlalu luas'} (${hits} hasil); disesuaikan otomatis: ${b.change || ''}`, 'warn');
         throw new StepError('BROADENED', 'Query disesuaikan; mencari ulang.', { retryable: true, wait: 500 });
       }
       const last = pr.searchHistory[pr.searchHistory.length - 1];
       if (!(last && last.action === 'kept' && last.query === pr.openalex_query)) pr.searchHistory.push({ query: pr.openalex_query, hits, action: 'kept', date: new Date().toISOString().slice(0, 10) });
+      // precision check: 24 random hits are judged before hundreds of records are screened
+      if (pr.openalex_query !== (pr.precision || {}).query) { try { const qs = strandQueries(pr), pool = [];
+          for (const q of qs) { const r = await oaSearch(svc, { query: q, search_in: 'title_and_abstract', from_year: pr.years_from, to_year: pr.years_to, types, limit: 24, preview: true, preview_limit: Math.ceil(24 / qs.length), preview_sample: 'random' }); pool.push(...(r.results || [])); }
+          if (pool.length >= 12) { const v = await askJSON(svc, `Judge whether each record belongs to the literature this review needs. Relevant = its main subject fits the question or one of the strands, even if some criteria are uncertain. A record about water quality, animals, disease or engineering is NOT relevant to a question about people's skills or sport.\nQuestion: ${pr.question}\n${pr.strands ? 'Strands (one is enough): ' + JSON.stringify(pr.strands.map((x) => `${x.name}: ${x.definition}`)) + '\n' : ''}Return ONLY JSON [{"i": number, "relevant": true|false}] for every record.\nPRECISION RECORDS:\n${JSON.stringify(pool.map((w, n) => ({ i: n, title: w.title, abstract: trim(w.abstract, 350) })))}`, 'default', (x) => (Array.isArray(x) && x.length >= pool.length * 0.7 ? null : 'one object per record is required'));
+            const no = v.filter((x) => x && x.relevant === false).map((x) => (pool[+x.i] || {}).title).filter(Boolean), rate = 1 - no.length / v.length;
+            pr.precision = { query: pr.openalex_query, sampled: v.length, relevant: v.length - no.length, rate: +rate.toFixed(2), date: new Date().toISOString().slice(0, 10) };
+            log(P, `Uji ketepatan pencarian: ${v.length - no.length} dari ${v.length} contoh acak relevan (${Math.round(rate * 100)}%).`, rate < 0.25 ? 'warn' : 'info');
+            if (rate < 0.25 && (pr.precisionFixes || 0) < 2) { const qs2 = strandQueries(pr), b = await askJSON(svc, `Most random hits of this search are off topic. Repair the Boolean quer${qs2.length > 1 ? 'ies (one per strand, same order)' : 'y'} for OpenAlex title/abstract search.\nQuestion: ${pr.question}\nCurrent: ${JSON.stringify(qs2)}\nHits: ${hits}\nOff-topic examples: ${JSON.stringify(no.slice(0, 12))}\nRules: 2 or 3 concept groups joined by AND; people, setting and core concept in SEPARATE groups; replace general words by topic-specific phrases; max 6 terms per group; phrases in double quotes; no wildcards; no NOT unless one confusable literature dominates.\nReturn ONLY JSON {"queries": [${qs2.length} string${qs2.length > 1 ? 's' : ''}], "pubmed_query": one PubMed query with the same logic, "change": one sentence}.`, 'complex', (x) => (Array.isArray(x.queries) && x.queries.length === qs2.length && x.queries.every((q) => typeof q === 'string' && q.length > 8) ? null : `queries must be an array of ${qs2.length} strings`));
+              pr.precisionFixes = (pr.precisionFixes || 0) + 1; pr.searchHistory.push({ query: pr.openalex_query, hits, action: 'refined for precision', precision: +rate.toFixed(2), change: b.change || null, date: new Date().toISOString().slice(0, 10) });
+              if (qs2.length > 1) { pr.strands.forEach((x, n) => { x.openalex_query = cleanQ(b.queries[n]); }); pr.openalex_query = joinQ(pr.strands.map((x) => x.openalex_query)); } else pr.openalex_query = cleanQ(b.queries[0]);
+              if (b.pubmed_query) pr.pubmed_query = b.pubmed_query; log(P, `Pencarian dipertajam otomatis: ${b.change || ''}`, 'warn'); throw new StepError('BROADENED', 'Query dipertajam; mencari ulang.', { retryable: true, wait: 500 }); }
+            if (rate < 0.1) throw new StepError('LOW_PRECISION', 'Hampir semua hasil pencarian tidak sesuai topik, jadi skrining dihentikan supaya kuota tidak terbuang. Pertegas topik atau ubah query di protokol.', { user: true }); }
+        } catch (e) { if (e instanceof StepError || classify(e).user || ['usage_limit', 'rate_limited', 'quota_exhausted'].includes(e.code)) throw e; log(P, 'Uji ketepatan pencarian belum bisa dijalankan; dilanjutkan tanpa uji.', 'warn'); } }
       pages = Math.max(1, Math.min(Math.ceil(CAP / 50), Math.ceil(hits / 50)));
     }
     let oaOK = false;
     try {
-      for (let page = 1; page <= pages; page++) {
+      const SQ = review ? strandQueries(pr) : [pr.openalex_query];
+      for (const [qi, q] of SQ.entries()) for (let page = 1; page <= (SQ.length > 1 ? Math.max(1, Math.floor(CAP / 50 / SQ.length)) : pages); page++) {
         if (page > 1) prog(P, page - 1, pages, 'halaman OpenAlex');
-        const r = await oaSearch(svc, { query: pr.openalex_query, ...(review ? { search_in: 'title_and_abstract' } : {}), from_year: pr.years_from, to_year: pr.years_to, types, limit: 50, page });
-        if (page === 1) logS.push({ db: 'OpenAlex', query: pr.openalex_query, total: r.total_results, retrieved: 0, oql: r.oql, url: r.reproduce_url, date: new Date().toISOString().slice(0, 10), ...(review ? { fields: 'title and abstract', search_development: pr.searchHistory } : {}) });
+        const r = await oaSearch(svc, { query: q, ...(review ? { search_in: 'title_and_abstract' } : {}), from_year: pr.years_from, to_year: pr.years_to, types, limit: 50, page });
+        if (page === 1 && !qi) logS.push({ db: 'OpenAlex', query: pr.openalex_query, total: r.total_results, retrieved: 0, oql: r.oql, url: r.reproduce_url, date: new Date().toISOString().slice(0, 10), ...(SQ.length > 1 ? { note: `run as ${SQ.length} separate queries, one per evidence strand`, strands: [r.total_results] } : {}), ...(review ? { fields: 'title and abstract', search_development: pr.searchHistory } : {}) });
+        else if (page === 1) { logS[0].total = (+logS[0].total || 0) + (+r.total_results || 0); logS[0].strands.push(r.total_results); }
         recs.push(...r.results.map(A.fromOpenAlex)); logS[0].retrieved = recs.length;
         if (!r.next_page) break;
       }
@@ -1810,7 +1839,7 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
     }
     if (A.providers && A.providers.eric) {
       try {
-        const er = await A.providers.eric.search({ query: pr.openalex_query.replace(/[()"]/g, ' ').replace(/\b(AND|OR|NOT)\b/g, ' '), from_year: pr.years_from, to_year: pr.years_to, limit: 40 });
+        const er = await A.providers.eric.search({ query: `(${pr.openalex_query}) AND publicationdateyear:[${pr.years_from} TO ${pr.years_to}]`, from_year: pr.years_from, to_year: pr.years_to, limit: 40 });
         if (er.results.length) { recs.push(...er.results); logS.push({ db: 'ERIC', query: pr.openalex_query, total: er.total_results, retrieved: er.results.length, url: er.url, date: new Date().toISOString().slice(0, 10) }); }
       } catch (e) { diag.push('ERIC: ' + classify(e).msg); }
     }
@@ -1848,6 +1877,7 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
 
   STEPS.dedupe = async (P) => {
     const { studies, log: L } = A.dedupe(P.records);
+    for (const k of ['screenA', 'screenB', 'screenStats', 'verify', 'calibration', 'passEngine', 'snowball']) if (P[k]) delete P[k]; // new record numbers: decisions made for an earlier search are never reused
     P.nRecords = P.records.length; P.studies = studies; P.dedupeLog = L; P.screen = {}; P.extract = {}; P.fulltext = {}; P.records = null;
     log(P, `${P.nRecords - studies.length} duplikat dihapus; ${studies.length} rekaman unik.`);
     xlog(P, 'dedupe', { action: 'de-duplication by DOI and title similarity (Dice >= 0.93, year +/- 1)', records_in: P.nRecords, unique: studies.length, removed: P.nRecords - studies.length });
@@ -1859,6 +1889,7 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
       agreement measured with Cohen's kappa, every disagreement or "unsure" adjudicated by a third call that sees both
       judgements, and a verification sample set aside for the researcher. Counts are recorded BEFORE adjudication. */
   const VALID = ['include', 'exclude', 'unsure'];
+  const critOut = `Compare every record with EVERY numbered criterion. A shared word (water, coast, children) is not enough: the study's own subject must meet the criterion. Do not decide include or exclude yourself; the software does that from your answers.\nReturn ONLY a JSON array, one object per record, same ids: [{"id": "...", "unmet": [numbers of inclusion criteria that the record clearly does NOT meet], "unclear": [numbers of inclusion criteria that cannot be judged from title and abstract], "excluded_by": null or the number of an exclusion criterion that clearly applies, "code": one of ${JSON.stringify(SCREEN_CODES)}, "reason": what the study is about and the deciding criterion, max 20 words}]`;
   function screenPrompts(P) {
     const pr = P.protocol;
     const designNote = { meta: 'Only primary quantitative studies that compare groups or conditions can be included.',
@@ -1866,14 +1897,16 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
       conceptual: 'Include theoretical, conceptual and review works and empirical works that define or test constructs relevant to the topic.',
       slr: 'Only primary empirical studies can be included; secondary studies (reviews) are excluded.',
       bibliometric: 'This is relevance screening for a bibliometric dataset: include journal articles and reviews of any design whose MAIN subject is the topic; exclude works that only mention it in passing, belong to a confusable literature, or are editorials/news.' }[P.method] || '';
-    const crit = `Question: ${pr.question}\nInclusion: ${JSON.stringify(pr.inclusion || [])}\nExclusion: ${JSON.stringify(pr.exclusion || [])}\n${designNote}\n`;
-    const out = `Return ONLY a JSON array, one object per record, same ids: [{"id": "...", "decision": "include"|"exclude"|"unsure", "code": one of ${JSON.stringify(SCREEN_CODES)}, "reason": max 20 words}]`;
+    const byCrit = P.method !== 'bibliometric' && P.method !== 'bslr', num = (L) => (L || []).map((x, i) => `${i + 1}. ${x}`).join('\n');
+    const crit = byCrit ? `Question: ${pr.question}\nINCLUSION criteria (all must hold):\n${num(pr.inclusion)}\nEXCLUSION criteria (any one excludes):\n${num(pr.exclusion)}\n${designNote}\n` : `Question: ${pr.question}\nInclusion: ${JSON.stringify(pr.inclusion || [])}\nExclusion: ${JSON.stringify(pr.exclusion || [])}\n${designNote}\n`;
+    const out = byCrit ? critOut : `Return ONLY a JSON array, one object per record, same ids: [{"id": "...", "decision": "include"|"exclude"|"unsure", "code": one of ${JSON.stringify(SCREEN_CODES)}, "reason": max 20 words}]`;
     return {
       A: (items) => `You are reviewer 1 screening records for a ${METHODS[P.method].label}.\n${crit}Judge ONLY from title and abstract. Use "unsure" when the abstract is missing or insufficient.\n${out}\nRECORDS:\n${JSON.stringify(items)}`,
       B: (items) => `You are reviewer 2, working independently, screening records for a ${METHODS[P.method].label}. Apply the criteria as a strict checklist: for each record first check the exclusion criteria one by one, then confirm that EVERY inclusion criterion is plausibly met by the title and abstract. Use "unsure" when the information needed to decide is not in the title or abstract.\n${crit}${out}\nRECORDS:\n${JSON.stringify(items)}`,
     };
   }
-  const norm = (a) => (a && VALID.includes(a.decision) ? { dec: a.decision, code: SCREEN_CODES.includes(a.code) ? a.code : (a.decision === 'include' ? 'INCLUDE' : 'OTHER'), reason: String(a.reason || '').slice(0, 200) } : null);
+  const norm = (a) => (a && Array.isArray(a.unmet) ? (() => { const out = a.unmet.length > 0 || (a.excluded_by != null && a.excluded_by !== false && a.excluded_by !== 0 && a.excluded_by !== ''), dec = out ? 'exclude' : (a.unclear || []).length ? 'unsure' : 'include';
+    return { dec, code: dec === 'include' ? 'INCLUDE' : SCREEN_CODES.includes(a.code) && a.code !== 'INCLUDE' ? a.code : 'OTHER', reason: String(a.reason || '').slice(0, 200), ...(a.unmet.length ? { unmet: a.unmet.slice(0, 8) } : {}) }; })() : a && VALID.includes(a.decision) ? { dec: a.decision, code: SCREEN_CODES.includes(a.code) ? a.code : (a.decision === 'include' ? 'INCLUDE' : 'OTHER'), reason: String(a.reason || '').slice(0, 200) } : null);
   STEPS.screen = async (P, svc, upd) => {
     const pr = P.protocol, Q = screenPrompts(P), size = 30; // v10.5: fewer calls (free engines count requests); too big for an engine = split automatically
     P.screenA = P.screenA || {}; P.screenB = P.screenB || {};
@@ -1881,6 +1914,7 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
     const nb = Math.ceil(P.studies.length / size), doneB = () => Math.ceil(Object.keys(P.screenA).length / size) + Math.ceil(Object.keys(P.screenB).length / size);
     for (const [key, prompt, rev] of [['screenA', Q.A, false], ['screenB', Q.B, true]]) {
       const todo = P.studies.filter((s) => !P[key][s.id]);
+      if (A.providers) A.providers.avoid = rev && P.passEngine ? P.passEngine : null; // reviewer 2 prefers a different AI provider, so agreement means more
       for (const batch of chunk(todo, size)) { prog(P, doneB(), 2 * nb + 1, 'batch skrining');
         const items = (rev ? [...batch].reverse() : batch).map(item);
         // v9.7: a batch too big for the engine's per-minute token limit is split in halves (down to 1 record), never dropped
@@ -1891,9 +1925,11 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
         const missed = items.filter((x) => !norm(by.get(x.id))); // a record the engine skipped is asked once more, not silently marked unsure
         if (missed.length) for (const a of await askSplit(missed)) if (!norm(by.get(String(a.id)))) by.set(String(a.id), a);
         for (const s of batch) P[key][s.id] = norm(by.get(s.id)) || { dec: 'unsure', code: 'OTHER', reason: 'no decision returned' };
+        if (!rev && A.providers && A.providers.usage && A.providers.usage.length) P.passEngine = A.providers.usage[A.providers.usage.length - 1].provider;
         await svc.save(P); upd();
       }
     }
+    if (A.providers) A.providers.avoid = null;
     const pairs = P.studies.map((s) => [P.screenA[s.id].dec, P.screenB[s.id].dec]);
     const k = A.kappa(pairs), unsureInitial = P.studies.filter((s) => P.screenA[s.id].dec === 'unsure' || P.screenB[s.id].dec === 'unsure').length;
     const agreed = P.studies.filter((s) => P.screenA[s.id].dec === P.screenB[s.id].dec && P.screenA[s.id].dec !== 'unsure');
@@ -1901,16 +1937,21 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
     P.screen = P.screen || {};
     for (const s of agreed) if (!P.screen[s.id] || P.screen[s.id].by !== 'researcher') P.screen[s.id] = { ...P.screenA[s.id], by: 'two independent AI passes (agreed)' };
     const allowUnsure = P.method !== 'bibliometric' && P.method !== 'bslr'; // other methods carry unsure records to full-text assessment
-    prog(P, 2 * nb, 2 * nb + 1, 'batch skrining');
-    for (const batch of chunk(toAdj.filter((s) => !P.screen[s.id]), 15)) {
+    const settle = async (list, label, mark) => { let at = 0; const parts = chunk(list, 15);
+    for (const batch of parts) { prog(P, at++, parts.length, label); upd();
       const items = batch.map((s) => ({ ...item(s), reviewer1: P.screenA[s.id], reviewer2: P.screenB[s.id] }));
-      const adjudicate = async (its) => { try { return await askJSON(svc, `You are the senior adjudicator for screening in a ${METHODS[P.method].label}. Two independent AI screening passes disagreed or were unsure. Read the title and abstract and both judgements, then decide ${allowUnsure ? 'include, exclude, or unsure (only when the full text is genuinely needed)' : 'include or exclude (no unsure)'} strictly against the criteria.\nQuestion: ${pr.question}\nInclusion: ${JSON.stringify(pr.inclusion || [])}\nExclusion: ${JSON.stringify(pr.exclusion || [])}\nReturn ONLY JSON [{"id": "...", "decision": ..., "code": one of ${JSON.stringify(SCREEN_CODES)}, "reason": max 20 words}].\nRECORDS:\n${JSON.stringify(its)}`, 'complex', (v) => (Array.isArray(v) ? null : 'not an array')); }
+      const adjudicate = async (its) => { try { return await askJSON(svc, `You are the senior adjudicator for screening in a ${METHODS[P.method].label}. Two independent AI screening passes disagreed or were unsure. Read the title and abstract and both judgements, then ${allowUnsure ? 'judge the record yourself against each criterion' : 'decide include or exclude (no unsure) strictly against the criteria'}.\nQuestion: ${pr.question}\nInclusion: ${JSON.stringify(pr.inclusion || [])}\nExclusion: ${JSON.stringify(pr.exclusion || [])}\n${allowUnsure ? 'Inclusion and exclusion criteria are numbered in the order given. ' + critOut : `Return ONLY JSON [{"id": "...", "decision": ..., "code": one of ${JSON.stringify(SCREEN_CODES)}, "reason": max 20 words}].`}\nRECORDS:\n${JSON.stringify(its)}`, 'complex', (v) => (Array.isArray(v) ? null : 'not an array')); }
         catch (e) { if (e && ['too_large', 'AI_INVALID_OUTPUT'].includes(e.code) && its.length > 1) { const h = Math.ceil(its.length / 2); return [...await adjudicate(its.slice(0, h)), ...await adjudicate(its.slice(h))]; } throw e; } };
       const ans = await adjudicate(items);
       const by = new Map(ans.map((a) => [String(a.id), a]));
-      for (const s of batch) { const a = norm(by.get(s.id)); P.screen[s.id] = a && (allowUnsure || a.dec !== 'unsure') ? { ...a, by: 'AI adjudicator (reviewers disagreed or unsure)' } : { dec: allowUnsure ? 'unsure' : 'exclude', code: 'OTHER', reason: allowUnsure ? 'undecided; carried to full-text assessment' : 'undecided after adjudication; excluded conservatively', by: 'rule' }; }
+      for (const s of batch) { const a = norm(by.get(s.id)); P.screen[s.id] = a && (allowUnsure || a.dec !== 'unsure') ? { ...a, by: 'AI adjudicator (reviewers disagreed or unsure)' } : { dec: allowUnsure ? 'unsure' : 'exclude', code: 'OTHER', reason: allowUnsure ? 'undecided; carried to full-text assessment' : 'undecided after adjudication; excluded conservatively', by: 'rule' }; if (mark) P.screen[s.id].rechecked = true; }
       await svc.save(P); upd();
-    }
+    } };
+    await settle(toAdj.filter((s) => !P.screen[s.id]), 'kelompok beda pendapat ditengahi');
+    // calibration: when the stronger adjudicator rejects nearly everything it sees but the two quick passes agreed on many inclusions, those inclusions are checked too
+    if (allowUnsure) { const adj = toAdj.filter((s) => /adjudicator/.test((P.screen[s.id] || {}).by || '')), rej = adj.filter((s) => P.screen[s.id].dec === 'exclude').length, inc = agreed.filter((s) => P.screen[s.id].dec === 'include' || P.screen[s.id].rechecked);
+      if (P.calibration || (adj.length >= 20 && rej / adj.length > 0.85 && inc.length > 0.2 * P.studies.length)) { if (!P.calibration) { P.calibration = { adjudicated: adj.length, rejected: rej, agreed_inclusions_rechecked: inc.length }; log(P, `Kalibrasi: penengah menolak ${rej} dari ${adj.length} rekaman, tetapi ${inc.length} rekaman diloloskan dua penyaring. Semua yang lolos diperiksa ulang.`, 'warn'); }
+        await settle(inc.filter((s) => !P.screen[s.id].rechecked), 'kelompok studi lolos diperiksa ulang', true); P.calibration.kept = inc.filter((s) => P.screen[s.id].dec !== 'exclude').length; } }
     let retraction = null;
     if (A.checkRetracted) { const rc = await A.checkRetracted(P.studies.map((s) => s.doi)); let n = 0;
       for (const s of P.studies) { const d = s.doi && String(s.doi).toLowerCase().replace(/^https?:\/\/(dx\.)?doi\.org\//, ''); if (!d || !rc.retracted.has(d)) continue; s.retracted = true; if (P.screen[s.id].dec !== 'exclude') { n++; P.screen[s.id] = { dec: 'exclude', code: 'RETRACTED', reason: 'article marked as retracted in OpenAlex', by: 'rule (retraction status)' }; } }
@@ -1922,7 +1963,7 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
     if (!P.verify) { const rnd = seeded(P.id); const extra = agreed.filter(() => rnd() < 0.1).map((s) => s.id);
       P.verify = { sample: [...new Set([...toAdj.map((s) => s.id), ...extra])].slice(0, 80), decisions: {}, done: false }; }
     const bothUnsure = P.studies.filter((s) => P.screenA[s.id].dec === 'unsure' && P.screenB[s.id].dec === 'unsure').length;
-    P.screenStats = { ...(retraction ? { retraction_check: retraction } : {}), screened: P.studies.length, kappa: k && +k.kappa.toFixed(2), kappa_basis: 'Cohen kappa over three categories (include, exclude, unsure)', agreement_percent: +(100 * agreed.length / Math.max(1, P.studies.length)).toFixed(1), agreement_basis: 'both passes gave the same include or exclude decision', agreement_three_categories_percent: k && +(100 * k.agreement).toFixed(1), both_passes_unsure: bothUnsure, agreed: agreed.length, disagreed_or_unsure: toAdj.length, unsure_before_adjudication: unsureInitial, included: c.include || 0, excluded: c.exclude || 0, unsure_after: c.unsure || 0, exclusion_reasons: reasons };
+    P.screenStats = { ...(retraction ? { retraction_check: retraction } : {}), ...(P.calibration ? { calibration_recheck: P.calibration } : {}), ...(P.protocol.precision ? { search_precision_sample: { sampled: P.protocol.precision.sampled, relevant: P.protocol.precision.relevant } } : {}), screened: P.studies.length, kappa: k && +k.kappa.toFixed(2), kappa_basis: 'Cohen kappa over three categories (include, exclude, unsure)', agreement_percent: +(100 * agreed.length / Math.max(1, P.studies.length)).toFixed(1), agreement_basis: 'both passes gave the same include or exclude decision', agreement_three_categories_percent: k && +(100 * k.agreement).toFixed(1), both_passes_unsure: bothUnsure, agreed: agreed.length, disagreed_or_unsure: toAdj.length, unsure_before_adjudication: unsureInitial, included: c.include || 0, excluded: c.exclude || 0, unsure_after: c.unsure || 0, exclusion_reasons: reasons };
     log(P, `Skrining ganda: ${agreed.length} dari ${P.studies.length} rekaman disepakati tegas (${P.screenStats.agreement_percent}%; kappa tiga kategori ${P.screenStats.kappa}); ${toAdj.length} rekaman diadjudikasi; ${c.include || 0} masuk, ${c.exclude || 0} dikeluarkan${c.unsure ? `, ${c.unsure} ragu (diteruskan)` : ''}.`);
     xlog(P, 'screen', { action: `structured dual-pass title and abstract screening against pre-specified eligibility criteria, with discrepant or uncertain records resolved through structured adjudication`,
       ...P.screenStats, researcher_verification_sample: P.verify.sample.length, criteria_inclusion: pr.inclusion, criteria_exclusion: pr.exclusion, note: 'semi-automated dual-pass screening under researcher-defined protocol' });
@@ -1961,14 +2002,14 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
     }
     const W = [...ids].slice(0, 120), got = [], dirs = {};
     const base = { query: pr.openalex_query, search_in: 'title_and_abstract', from_year: pr.years_from, to_year: pr.years_to, types: ['article', 'review'] };
-    let step = 0; const totalSteps = 2 * Math.ceil(W.length / 40);
+    const SQ = strandQueries(pr); let step = 0; const totalSteps = 2 * SQ.length * Math.ceil(W.length / 40);
     for (const [dir, f] of [['backward', 'cited_by'], ['forward', 'cites']]) {
       let linked = 0, matched = 0, n = 0;
-      for (const c of chunk(W, 40)) { prog(P, step++, totalSteps, 'kelompok sitasi'); upd();
+      for (const [c, sq] of chunk(W, 40).flatMap((c) => SQ.map((q) => [c, q]))) { prog(P, step++, totalSteps, 'kelompok sitasi'); upd();
         try {
-          const all = await svc.oa.search({ raw_filter: `${f}:${c.join('|')}`, limit: 1 }); linked += +all.total_results || 0;
+          const all = await svc.oa.search({ raw_filter: `${f}:${c.join('|')}`, limit: 1 }); if (sq === SQ[0]) linked += +all.total_results || 0;
           for (let page = 1; page <= 4; page++) {
-            const r = await svc.oa.search({ ...base, raw_filter: `${f}:${c.join('|')}`, limit: 50, page, include_abstracts: true });
+            const r = await svc.oa.search({ ...base, query: sq, raw_filter: `${f}:${c.join('|')}`, limit: 50, page, include_abstracts: true });
             if (page === 1) matched += +r.total_results || 0;
             got.push(...(r.results || []).map((w) => ({ ...A.fromOpenAlex(w), src: 'Citation searching', via: dir })));
             n += (r.results || []).length; if (!r.next_page) break; await sleep(400);
@@ -5714,7 +5755,7 @@ ${ex}`;
     const s = String(id || '').toLowerCase();
     if (provider === 'claude_artifact') return 'A';
     if (provider === 'mistral' || /mistral/.test(s)) { if (/embed|moderation|ocr|codestral-embed/.test(s)) return null; if (/large|medium|magistral-medium/.test(s)) return 'A'; if (/small|saba|ministral-8b|magistral-small/.test(s)) return 'B'; if (/ministral|tiny|nemo/.test(s)) return 'C'; }
-    if (provider === 'cohere' || /command/.test(s)) { if (/embed|rerank|vision|light/.test(s)) return /light/.test(s) ? 'C' : null; if (/command-a|command-r-plus/.test(s)) return 'A'; if (/command-r/.test(s)) return 'B'; return 'C'; }
+    if (provider === 'cohere' || /command/.test(s)) { if (/embed|rerank|vision|light/.test(s)) return /light/.test(s) ? 'C' : null; if (/translate/.test(s)) return null; if (/command-a/.test(s)) return 'A'; if (/command-r7b/.test(s)) return 'C'; if (/command-r/.test(s)) return 'B'; return 'C'; }
     if (KEYLESS[provider]) return /embed|tts|audio|image|vision-only|whisper|guard|moderation/.test(s) ? null : 'B';
     if (/embed|tts|audio|image|imagen|veo|vision-only|whisper|guard|moderation|realtime|transcribe|search-preview|computer-use|robotics|lyria|banana|omni|music|customtools|deep-research|antigravity/.test(s)) return null;
     if (provider === 'gemini' || /google\/gemini/.test(s)) { if (/gemma/.test(s)) return 'C'; if (/flash-lite|nano/.test(s)) return 'C'; if (/pro/.test(s)) return 'A'; if (/flash|hydrogen/.test(s)) return 'B'; return 'C'; }
@@ -5870,7 +5911,7 @@ ${ex}`;
   function noteSpeed(it, model, ms) { const k = spKey(it, model), x = speed[k] || { ms: 0, slow: 0, t: 0 }; if (ms == null) x.slow = (x.slow || 0) + 1; else { x.ms = x.ms ? Math.round(x.ms * 0.6 + ms * 0.4) : ms; x.slow = 0; } x.t = Date.now(); speed[k] = x; try { localStorage.setItem(SKEY, JSON.stringify(speed)); } catch (e) { /* ignore */ } }
   function speedRank(c, tier) { const x = speed[spKey(c.it, c.model)]; if (!x || Date.now() - x.t > 6 * 3600000) return tier === 'complex' ? 0 : 25000; if (x.slow) return tier === 'complex' ? (x.slow > 1 ? x.slow : 0) : 100000 * x.slow; return tier === 'complex' ? 0 : x.ms; }
   /** Bulk work: strong fast engines first, small ones next, the scarce top models last (kept for writing); one that just hung goes to the end. */
-  function bulkGroup(c) { const x = speed[spKey(c.it, c.model)]; return ({ B: 0, C: 1, A: 2 }[c.grade] || 0) + (x && x.slow && Date.now() - x.t < 6 * 3600000 ? 3 : 0); }
+  function bulkGroup(c) { const x = speed[spKey(c.it, c.model)]; return (A.providers && A.providers.avoid === c.it.provider ? 0.5 : 0) + ({ B: 0, C: 1, A: 2 }[c.grade] || 0) + (x && x.slow && Date.now() - x.t < 6 * 3600000 ? 3 : 0); }
   /** The single entry point. Tries the best healthy model for the tier, fails over instantly, never silently downgrades writing. */
   async function askAI(prompt, o = {}) {
     const cfg = getCfg(); const tier = o.tier || 'default'; const list = candidates(cfg);
@@ -6923,7 +6964,7 @@ ${ex}`;
   function controls(P) {
     const run = S.running.get(P.id);
     const b = [];
-    if (run) b.push(`<button class="btn alt" data-act="pause">Jeda setelah langkah ini</button>`);
+    if (run) b.push(`<button class="btn alt" data-act="pause">Jeda</button>`);
     else if (P.elsewhere) b.push(`<span class="pill">Sedang berjalan di tab atau perangkat lain</span>`);
     else if (P.status !== 'done' && P.status !== 'gate' && !(P.status === 'paused' && P.pauseReason === 'usage_limit')) b.push(`<button class="btn" data-act="resume">${P.status === 'new' ? 'Mulai' : 'Lanjutkan'}</button>`);
     if (P.status === 'done') b.push(`<a class="btn" href="#journals" data-act="tojournal" style="text-decoration:none">Cari jurnal</a>`, `<a class="btn alt" href="#template" data-act="totemplate" style="text-decoration:none">Format untuk jurnal</a>`);
@@ -7428,7 +7469,7 @@ ${ex}`;
     else if (a === 'rmimport') { const i = +t.dataset.i, x = (P.imports || [])[i]; if (!x) return; P.imports.splice(i, 1); (P.events = P.events || []).push({ t: Date.now(), level: 'info', msg: `Impor dihapus sebelum pencarian: ${x.file} (${x.n} rekaman).` }); saveProject(P); renderProject(P, true); }
     else if (a === 'undorm') { const ms = P.manuscript, a2 = ms && ms.audit, e2 = a2 && (a2.autoRemoved || [])[+t.dataset.i]; if (!e2 || e2.undone) return;
       if (A.undoRemoval(ms, e2)) { e2.undone = Date.now(); (P.events = P.events || []).push({ t: Date.now(), level: 'info', msg: `Teks yang dihapus otomatis dikembalikan (${e2.where}).` }); saveProject(P); renderProject(P, true); } }
-    else if (a === 'pause') { S.stop.set(P.id, true); t.disabled = true; t.textContent = 'Akan dijeda setelah langkah berjalan selesai'; }
+    else if (a === 'pause') { S.stop.set(P.id, true); t.disabled = true; t.textContent = 'Menjeda setelah jawaban AI ini…'; }
     else if (a === 'approve' && A.c2 && A.c2.is(P)) { readGateC2(P); P.protocol.approved = true; P.protocol.approvedAt = Date.now(); P.status = 'running'; start(P); renderProject(P, true); }
     else if (a === 'approve') {
       const p = P.protocol; p.title = $('#g-title').value.trim() || p.title; p.question = $('#g-q').value.trim() || p.question;
