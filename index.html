@@ -150,7 +150,7 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
 </head>
 <body>
 <header class="top"><div class="wrap">
-  <a class="brand" href="#home">Autonomous Research <span>Studio</span><small>v12.0</small></a>
+  <a class="brand" href="#home">Autonomous Research <span>Studio</span><small>v12.1</small></a>
   <nav aria-label="Navigasi utama">
     <a href="#home" data-nav="home">Beranda</a>
     <a href="#articles" data-nav="articles">Artikel Saya</a>
@@ -1692,11 +1692,18 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
   /* v12.0: topics that join two literatures. One study rarely covers both, so each literature is a strand with its own search and a study
      qualifies by meeting the common criteria plus AT LEAST ONE strand; the review then maps what lies between them. */
   const STRANDED = ['scoping', 'slr', 'narrative'];
-  const cleanQ = (q) => String(q || '').replace(/[“”]/g, '"').replace(/\*/g, '').replace(/\s+/g, ' ').trim(); // OpenAlex has no wildcards: "river child*" finds nothing
+  const cleanQ = (q) => String(q || '').replace(/[“”]/g, '"').replace(/[\u2010-\u2015\u2212]/g, '-').replace(/\*/g, '').replace(/\s+/g, ' ').trim(); // OpenAlex has no wildcards: "river child*" finds nothing
   const joinQ = (L) => L.map((q) => `(${q})`).join(' OR ');
   const strandQueries = (pr) => { const L = (pr.strands || []).map((x) => x.openalex_query).filter(Boolean); return L.length > 1 && joinQ(L) === pr.openalex_query ? L : [pr.openalex_query]; };
+  /* Criteria are combined with AND, so a criterion that only fits one strand would exclude every study of the other strand. Such criteria,
+     and conditions that a title and abstract cannot show (full text available, year range), are taken out by software. */
+  const words = (t) => new Set((String(t || '').toLowerCase().normalize('NFKD').match(/[a-z]{4,}/g) || []).map((w) => w.replace(/(ies|es|s)$/, '')).filter((w) => !/^(study|studi|research|that|with|from|among|which|their|report|primary|quantitative|qualitative|mixed|method|evidence|addres|sport|child|children|adolescent|youth|young|age|year)$/.test(w)));
+  A.commonCriteria = (list, strands) => { const W = strands.map((x) => words(`${x.name} ${x.definition} ${x.openalex_query}`)), only = W.map((w, i) => new Set([...w].filter((t) => !W.some((o, j) => j !== i && o.has(t)))));
+    const keep = [], dropped = []; for (const c of list || []) { const t = words(c), hits = only.map((o) => [...t].filter((x) => o.has(x)).length); (hits.filter((h) => h >= 2).length === 1 && hits.filter((h) => h > 0).length === 1 ? dropped : keep).push(c); } return { keep, dropped }; };
+  const screenable = (list) => (list || []).filter((c) => !(/full[\s-]?text|accessib|availab/i.test(c) && c.length < 90) && !/^(studies |articles |papers |works )?(published|publication).{0,25}(between|from|since|after|\d{4})/i.test(String(c).trim()));
   A.applyStrands = (p) => { p.openalex_query = cleanQ(p.openalex_query); const L = (Array.isArray(p.strands) ? p.strands : []).filter((x) => x && x.name && x.definition && x.openalex_query).slice(0, 3).map((x) => ({ ...x, openalex_query: cleanQ(x.openalex_query) }));
-    if (L.length < 2) { p.strands = null; return p; } p.strands = L; p.openalex_query = joinQ(L.map((x) => x.openalex_query));
+    p.inclusion = screenable(p.inclusion); if (L.length < 2) { p.strands = null; return p; } p.strands = L;
+    p.inclusion = A.commonCriteria(p.inclusion.filter((x) => !/^Addresses at least one evidence strand/.test(x)), L).keep; p.openalex_query = joinQ(L.map((x) => x.openalex_query));
     p.inclusion = [...(p.inclusion || []).filter((x) => !/^Addresses at least one evidence strand/.test(x)), `Addresses at least one evidence strand (one is enough): ${L.map((x, i) => `(${'ABC'[i]}) ${x.name}: ${x.definition}`).join(' ')}`]; return p; };
   STEPS.plan = async (P, svc) => {
     const m = METHODS[P.method];
@@ -7002,7 +7009,8 @@ ${ex}`;
       ${true ? `<label class="f" for="g-inc" style="margin-top:10px">Kriteria inklusi${P.method === 'bibliometric' ? ' untuk skrining relevansi' : ''} (satu per baris)</label><textarea id="g-inc" rows="4">${esc((p.inclusion || []).join('\n'))}</textarea>
       <label class="f" for="g-exc" style="margin-top:10px">Kriteria eksklusi (satu per baris)</label><textarea id="g-exc" rows="4">${esc((p.exclusion || []).join('\n'))}</textarea>` : ''}
       ${P.method === 'bibliometric' ? queryPilotHTML(p) : ''}
-      <label class="f" for="g-oa" style="margin-top:10px">Query OpenAlex yang akan dijalankan${P.method === 'bibliometric' ? ' (persis seperti ini; studio tidak mengubahnya setelah Anda setujui)' : ''}</label><textarea id="g-oa" rows="3">${esc(p.openalex_query)}</textarea>
+      ${(p.strands || []).length ? `<div style="margin-top:12px"><b>Dua atau lebih jalur bukti</b><p style="font-size:14px;color:var(--mute);margin:2px 0 6px">Studi cukup memenuhi salah satu jalur. Tiap jalur dicari sendiri.</p>${p.strands.map((x, i) => `<label class="f" for="g-st${i}">Query jalur ${'ABC'[i]}: ${esc(x.name)}</label><p style="font-size:13px;color:var(--mute);margin:0 0 4px">${esc(x.definition)}</p><textarea id="g-st${i}" rows="3">${esc(x.openalex_query)}</textarea>`).join('')}</div>` : ''}
+      <label class="f" for="g-oa" style="margin-top:10px${(p.strands || []).length ? ';display:none' : ''}">Query OpenAlex yang akan dijalankan${P.method === 'bibliometric' ? ' (persis seperti ini; studio tidak mengubahnya setelah Anda setujui)' : ''}</label><textarea id="g-oa" rows="3" ${(p.strands || []).length ? 'hidden' : ''}>${esc(p.openalex_query)}</textarea>
       ${p.pubmed_query ? `<label class="f" for="g-pm" style="margin-top:10px">Query PubMed</label><textarea id="g-pm" rows="2">${esc(p.pubmed_query)}</textarea>` : ''}
       <div class="row" style="margin-top:10px"><div style="flex:1"><label class="f" for="g-y0">Tahun dari</label><input type="number" id="g-y0" value="${+p.years_from || 2000}"></div><div style="flex:1"><label class="f" for="g-y1">Sampai</label><input type="number" id="g-y1" value="${+p.years_to || new Date().getFullYear()}"></div></div>
       ${P.method !== 'bibliometric' ? importBox(P) : `<p style="font-size:13px;color:var(--mute);margin-top:10px">Impor file belum tersedia untuk analisis bibliometrik: rekaman dari database lain perlu diharmonisasi dengan metadata OpenAlex (referensi, sitasi, afiliasi) agar jaringan tidak bias.</p>`}
@@ -7476,6 +7484,7 @@ ${ex}`;
       const rq = $('input[name=g-qc]:checked'), typed = $('#g-oa').value.trim();
       p.openalex_query = typed && typed !== p.openalex_query ? typed : rq ? p.query_candidates[+rq.value].query : (typed || p.openalex_query);
       if ($('#g-inc')) { p.inclusion = $('#g-inc').value.split('\n').map((x) => x.trim()).filter(Boolean); p.exclusion = $('#g-exc').value.split('\n').map((x) => x.trim()).filter(Boolean); }
+      if ((p.strands || []).length && $('#g-st0')) { p.strands.forEach((x, i) => { const el = $('#g-st' + i); if (el && el.value.trim()) x.openalex_query = el.value.trim(); }); A.applyStrands(p); }
       if ($('#g-pm')) p.pubmed_query = $('#g-pm').value.trim() || null;
       p.years_from = +$('#g-y0').value || p.years_from; p.years_to = +$('#g-y1').value || p.years_to; p.approved = true; p.approvedAt = Date.now();
       P.status = 'running'; start(P); renderProject(P, true);
