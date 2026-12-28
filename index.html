@@ -150,7 +150,7 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
 </head>
 <body>
 <header class="top"><div class="wrap">
-  <a class="brand" href="#home">Autonomous Research <span>Studio</span><small>v10.2</small></a>
+  <a class="brand" href="#home">Autonomous Research <span>Studio</span><small>v10.3</small></a>
   <nav aria-label="Navigasi utama">
     <a href="#home" data-nav="home">Beranda</a>
     <a href="#articles" data-nav="articles">Artikel Saya</a>
@@ -6193,6 +6193,74 @@ ${ex}`;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 
 </script>
+<!-- === js/notebooklm.js === -->
+<script>
+/* ARS v10.3 — NotebookLM (now "Gemini Notebook") through Google's official Gemini Notebook API (public preview).
+   Sign-in uses Google's own popup. Only the OAuth client ID (public, not a secret) is stored; the access token stays in
+   memory and is gone when the page closes. The API can create notebooks and add sources; it cannot yet ask questions. */
+(function (G) {
+  'use strict';
+  const A = (G.ARS = G.ARS || {}), API = 'https://notebook.googleapis.com/v1', SCOPE = 'https://www.googleapis.com/auth/notebook';
+  const KEY = 'nlm_client_id', DEFAULT_CLIENT_ID = '';
+  const MAX_BYTES = 900000, MAX_WEB = 35; // API: 1 MB per text source; free plan: 50 sources per notebook
+  let token = null, until = 0, gsi = null;
+  const nlm = { gapMs: 3200, retryMs: 30000 }; // CreateSource: 20 per minute per user
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const fail = (msg, code) => Object.assign(new Error(msg), { code });
+  nlm.parseId = (t) => (String(t || '').match(/\d+-[a-z0-9]+\.apps\.googleusercontent\.com/i) || [null])[0];
+  nlm.clientId = () => { try { return localStorage.getItem(KEY) || DEFAULT_CLIENT_ID; } catch (e) { return DEFAULT_CLIENT_ID; } };
+  nlm.setClientId = (id) => { token = null; until = 0; if (id) localStorage.setItem(KEY, id); else localStorage.removeItem(KEY); };
+  nlm.connected = () => !!token && Date.now() < until;
+  nlm.preload = () => { if (G.google && G.google.accounts && G.google.accounts.oauth2) return Promise.resolve();
+    return gsi || (gsi = new Promise((ok, no) => { const s = document.createElement('script'); s.src = 'https://accounts.google.com/gsi/client'; s.async = true; s.onload = () => ok();
+      s.onerror = () => { gsi = null; s.remove(); no(fail('Layanan masuk Google tidak bisa dimuat. Periksa internet atau pemblokir iklan.', 'gsi')); }; document.head.appendChild(s); })); };
+  nlm.connect = async () => { if (nlm.connected()) return; const id = nlm.clientId(); if (!id) throw fail('Client ID belum diisi. Buka Pengaturan, bagian NotebookLM.', 'setup');
+    await nlm.preload();
+    await new Promise((ok, no) => { G.google.accounts.oauth2.initTokenClient({ client_id: id, scope: SCOPE,
+      callback: (r) => { if (r.error || !r.access_token) return no(fail(`Google menolak: ${r.error_description || r.error || 'tanpa token'}`, 'auth'));
+        if (!G.google.accounts.oauth2.hasGrantedAllScopes(r, SCOPE)) return no(fail('Izin NotebookLM belum dicentang di jendela Google. Coba lagi dan centang izinnya.', 'auth'));
+        token = r.access_token; until = Date.now() + (Number(r.expires_in) || 3600) * 1000 - 60000; ok(); },
+      error_callback: (e) => no(fail(e && e.type === 'popup_failed_to_open' ? 'Jendela Google diblokir browser. Izinkan pop-up untuk alamat ini.' : 'Jendela Google ditutup sebelum selesai.', 'popup')) }).requestAccessToken(); }); };
+  nlm.disconnect = () => { const t = token; token = null; until = 0; try { if (t) G.google.accounts.oauth2.revoke(t, () => {}); } catch (e) { /* already gone */ } };
+  function explain(status, body) { const e = (body && body.error) || {}, m = String(e.message || ''), all = JSON.stringify(e);
+    if (status === 401) { token = null; return fail('Sesi Google habis. Tekan tombolnya lagi untuk melanjutkan.', 'auth'); }
+    if (/WORKSPACE_ACCOUNT_NOT_SUPPORTED/.test(all)) return fail('Akun kampus/Workspace belum didukung Google. Pakai akun Gmail pribadi.', 'workspace');
+    if (/SERVICE_DISABLED|has not been used|is disabled/i.test(all)) return fail('Gemini Notebook API belum diaktifkan di project Google Anda (langkah 1).', 'disabled');
+    if (status === 404 && /account not found/i.test(m)) return fail('Akun ini belum pernah membuka NotebookLM. Buka notebook.google.com sekali, lalu coba lagi.', 'account');
+    return fail(`Google menjawab ${status}${m ? ': ' + m.slice(0, 200) : ''}`, String(status)); }
+  async function call(method, path, body) { for (let tries = 0; ; tries++) { let r;
+      try { r = await fetch(API + path, { method, headers: { Authorization: 'Bearer ' + token, ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined }); }
+      catch (e) { throw fail('Tidak bisa menghubungi Google. Periksa internet.', 'network'); }
+      if (r.status === 429 && tries < 3) { await wait(nlm.retryMs * (tries + 1)); continue; }
+      const j = await r.json().catch(() => ({})); if (!r.ok) throw explain(r.status, j); return j; } }
+  const NAME = /^notebooks\/[\w-]+$/;
+  nlm.list = async () => (await call('GET', '/notebooks?pageSize=100')).notebooks || [];
+  nlm.url = (name) => NAME.test(name || '') ? 'https://notebook.google.com/notebook/' + name.slice(10) : 'https://notebook.google.com/';
+  /** Splits long text on line breaks so that every part stays under the byte limit. */
+  nlm.split = (text, max = MAX_BYTES) => { const enc = new TextEncoder(), size = (x) => enc.encode(x).length; if (size(text) <= max) return [text]; const out = []; let cur = [], n = 0;
+    for (let line of text.split('\n')) { const step = Math.floor(max / 4); do { const part = line.slice(0, step); line = line.slice(step); const b = size(part) + 1; if (n + b > max && cur.length) { out.push(cur.join('\n')); cur = []; n = 0; } cur.push(part); n += b; } while (line.length); }
+    if (cur.length) out.push(cur.join('\n')); return out; };
+  nlm.hash = (t) => { let h = 5381; for (let i = 0; i < t.length; i++) h = ((h * 33) ^ t.charCodeAt(i)) >>> 0; return h.toString(36) + '.' + t.length; };
+  /** docs: [{key,title,text}], studies: records used by the review. Returns the source list; nothing is invented: only stored fields. */
+  nlm.plan = (docs, studies, fulltext = {}) => { const out = [];
+    const texts = docs.filter((d) => d.text && d.text.trim());
+    if (studies.length) texts.push({ key: 'literature', title: `Literatur yang dianalisis (${studies.length} artikel)`, text: '# Literatur yang dianalisis\n\n' + studies.map((s) => { const f = s.full || {};
+      return `## ${s.title || '(tanpa judul)'}\n- Penulis: ${(s.authors || []).map((a) => [a.family, a.given].filter(Boolean).join(', ')).join('; ') || 'tidak tercatat'}\n- Tahun: ${s.year || 'tidak tercatat'}\n- Jurnal: ${f.venue || s.venue || 'tidak tercatat'}\n- DOI: ${s.doi || 'tidak tercatat'}\n\n${s.abstract || f.abstract || '(abstrak tidak tersedia)'}\n`; }).join('\n') });
+    for (const d of texts) { const parts = nlm.split(d.text); parts.forEach((t, i) => out.push({ key: d.key + (i ? ':' + (i + 1) : ''), hash: nlm.hash(t), title: d.title + (parts.length > 1 ? ` — bagian ${i + 1}/${parts.length}` : ''), text: t })); }
+    const seen = new Set(); for (const s of studies) { const u = (fulltext[s.id] || {}).oa_url || s.oa_url; if (typeof u !== 'string' || !/^https:\/\//.test(u) || seen.has(u) || seen.size >= MAX_WEB) continue; seen.add(u); out.push({ key: 'web:' + u, hash: 'u', title: String(s.title || u), url: u }); }
+    return out; };
+  /** Creates the notebook once, then adds only what is new or changed. `state` is saved after every source, so a stopped run resumes. */
+  nlm.send = async (state, title, plan, onStep = () => {}, persist = async () => {}) => {
+    if (!state.name) { onStep('Membuat notebook…'); const nb = await call('POST', '/notebooks', { display_name: title.slice(0, 480) }); if (!NAME.test(nb.name || '')) throw fail('Jawaban Google tanpa nama notebook.', 'shape'); state.name = nb.name; state.created = Date.now(); await persist(); }
+    state.sent = state.sent || {}; const todo = plan.filter((x) => state.sent[x.key] !== x.hash), res = { added: 0, skipped: plan.length - todo.length, failed: [] };
+    for (let i = 0; i < todo.length; i++) { const x = todo[i]; onStep(`Mengirim sumber ${i + 1} dari ${todo.length}…`); if (i) await wait(nlm.gapMs);
+      const again = state.sent[x.key] ? ` (diperbarui ${new Date().toISOString().slice(0, 10)})` : '', display_name = x.title.slice(0, 460) + again;
+      try { await call('POST', `/${state.name}/sources`, x.url ? { display_name, web_content: { url: x.url } } : { display_name, mime_type: 'text/markdown', text_content: { content: x.text } }); state.sent[x.key] = x.hash; res.added++; await persist(); }
+      catch (e) { if (e.code !== '400') throw e; res.failed.push(`${x.title}: ${e.message}`); } }
+    state.last = Date.now(); await persist(); return res; };
+  A.nlm = nlm;
+})(typeof globalThis !== 'undefined' ? globalThis : this);
+</script>
 <!-- === js/app.js === -->
 <script>
 /* Autonomous Research Studio — application shell: capabilities, storage, views, exports. */
@@ -7116,7 +7184,7 @@ ${ex}`;
     else items.push(['scr', 'Catatan skrining relevansi (.csv)', 'Keputusan reviewer AI 1, AI 2, adjudikasi, verifikasi peneliti'], ['bdata', 'Dataset eligible (.csv)', 'Metadata lengkap yang dipakai untuk semua indikator'], ['thes', 'Tesaurus kata kunci (.csv)', 'Istilah yang dikeluarkan/digabung sebelum pemetaan tema'], ['miss', 'Karya relevan yang mungkin terlewat (.csv)', 'Dari pemeriksaan recall berbasis sitasi; tidak ditambahkan otomatis']);
     items.push(['proj', 'File proyek portabel (.ars.json)', 'Cadangan lengkap; bisa diimpor di akun lain atau dilanjutkan di versi AI Studio']);
     if (P.journalVersion) items.unshift(['jdocx', `Versi ${P.journalVersion.journal || 'jurnal'} (.docx)`, 'Format sesuai pedoman jurnal; master tidak berubah']);
-    return `<p>Semua file dibuat dari data proyek ini. Unduhan meminta konfirmasi Anda.</p><div class="dl">${items.map(([k, t, d]) => `<button data-dl="${k}"><b>${esc(t)}</b><small>${esc(d)}</small></button>`).join('')}</div>`;
+    return `${nlmPanel(P)}<p>Semua file dibuat dari data proyek ini. Unduhan meminta konfirmasi Anda.</p><div class="dl">${items.map(([k, t, d]) => `<button data-dl="${k}"><b>${esc(t)}</b><small>${esc(d)}</small></button>`).join('')}</div>`;
   }
   async function doDownload(P, k, btn) {
     const ms = P.manuscript, base = slug(P);
@@ -7142,6 +7210,48 @@ ${ex}`;
       if (k === 'proj') return save(`${base}.ars.json`, await projectJSON(P), btn);
     } catch (e) { toast(btn, 'Gagal: ' + (e.message || e)); }
   }
+
+  // ------------------------------------------------------------------ NotebookLM (v10.3)
+  function msMarkdown(P, ms) { const refs = prepRefs(ms), order = new Map(), R = (c) => A.renderCites(String(c ?? ''), refs, 'apa', order), cell = (c) => R(c).replace(/\|/g, '/').replace(/\s*\n\s*/g, ' '), L = [`# ${ms.title}`];
+    if (ms.abstract) L.push('## Abstract', R(ms.abstract)); if (ms.keywords) L.push(`Keywords: ${[].concat(ms.keywords).join('; ')}`);
+    for (const s of ms.sections) { if (s.h) L.push(`## ${s.h}`);
+      for (const b of s.blocks) { if (b.t === 'h2') L.push(`### ${b.text}`); else if (b.t === 'p') L.push(R(b.text)); else if (b.t === 'fig') L.push(`[Figure: ${b.caption}]`);
+        else if (b.t === 'table') L.push(`**${b.caption}**`, [b.header, b.header.map(() => '---'), ...b.rows].map((r) => `| ${r.map(cell).join(' | ')} |`).join('\n')); } }
+    for (const [d, t] of ms.declarations || []) L.push(`## ${d}`, t);
+    L.push('## References', refList(ms, 'apa', order).join('\n\n')); return L.join('\n\n').replace(/<\/?[a-z][^>]*>/gi, ''); }
+  function nlmPlan(P) { const ids = new Set((P.method === 'bibliometric' ? (A.biblioEligible ? A.biblioEligible(P) : []) : A.included(P)).map((s) => s.id)), studies = (P.studies || []).filter((s) => ids.has(s.id)), alt = A.altManuscript(P);
+    const docs = [{ key: 'manuscript', title: `Naskah: ${P.manuscript.title}`, text: msMarkdown(P, P.manuscript) }];
+    if (alt) docs.push({ key: 'manuscript2', title: `Naskah bahasa ${LNAME[otherLang(P)]}: ${alt.title}`, text: msMarkdown(P, alt) });
+    docs.push({ key: 'protocol', title: 'Protokol penelitian', text: md(P) }, { key: 'audit', title: 'Laporan audit mutu', text: auditMD(P) });
+    if (P.method !== 'bibliometric') docs.push({ key: 'extraction', title: 'Tabel ekstraksi dan kutipan (CSV)', text: extractionCSV(P) });
+    return A.nlm.plan(docs, studies, P.fulltext || {}); }
+  function nlmPanel(P) { if (A.providers.insideClaude()) return '<div class="notice"><b>NotebookLM:</b> buka ARS di Chrome (faisalmsiregar.github.io/ars) untuk mengirim artikel ke NotebookLM.</div>';
+    const id = A.nlm.clientId(), st = P.nlm || {}; if (id) A.nlm.preload().catch(() => {});
+    return `<div class="card" style="margin-bottom:16px"><b>Kirim ke NotebookLM</b><p style="font-size:14px;margin:4px 0 10px">Naskah, protokol, audit, abstrak literatur dan tautan artikel akses terbuka dikirim ke notebook di akun Google Anda, untuk ditanya-jawab atau dibuat podcast, slide dan peta konsep di sana.</p>
+      <div class="row" style="gap:8px;flex-wrap:wrap">${id ? `<button class="btn" type="button" data-nlm="send">${st.name ? 'Kirim pembaruan' : 'Kirim ke NotebookLM'}</button>` : '<a class="btn" href="#settings">Hubungkan NotebookLM dulu</a>'}${st.name ? `<a class="btn alt" href="${esc(A.nlm.url(st.name))}" target="_blank" rel="noopener">Buka notebook</a>` : ''}</div>
+      <div id="nlm-msg" role="status" style="font-size:14px;margin-top:8px">${st.last ? `Terakhir dikirim ${esc(new Date(st.last).toLocaleString('id-ID'))}.` : ''}</div></div>`; }
+  function nlmSettings() { if (A.providers.insideClaude()) return ''; const id = A.nlm.clientId(); if (id) A.nlm.preload().catch(() => {});
+    return `<div class="card" id="nlm-card" style="margin-top:18px"><h2 style="font-size:20px;margin-top:0">3. NotebookLM (Gemini Notebook)</h2>
+      <p style="font-size:14px">Mengirim artikel yang selesai ke notebook di akun Google Anda lewat API resmi Google (masih pratinjau publik). Hanya akun Gmail pribadi; akun kampus belum didukung Google.</p>
+      <details ${id ? '' : 'open'}><summary><b>Persiapan sekali saja</b></summary><ol style="font-size:14px;line-height:1.7">
+        <li>Aktifkan <a href="https://console.cloud.google.com/apis/library/notebook.googleapis.com" target="_blank" rel="noopener">Gemini Notebook API</a> di project Google Anda.</li>
+        <li>Isi <a href="https://console.cloud.google.com/auth/overview" target="_blank" rel="noopener">layar izin OAuth</a>: pilih External, lalu tambahkan Gmail Anda sebagai Test user di menu Audience.</li>
+        <li>Buat <a href="https://console.cloud.google.com/auth/clients" target="_blank" rel="noopener">Client</a> jenis <b>Web application</b>. Pada Authorized JavaScript origins, isi <code>${esc(location.origin)}</code></li>
+        <li>Salin Client ID ke kotak di bawah. Client secret tidak diperlukan; jangan ditempel di sini.</li></ol></details>
+      <label class="f" for="nlm-id" style="font-size:13.5px">Client ID</label><input type="text" id="nlm-id" autocomplete="off" value="${esc(id)}" placeholder="1234567890-abc.apps.googleusercontent.com">
+      <div class="row" style="margin-top:10px;gap:8px;flex-wrap:wrap"><button class="btn" type="button" data-nlm="connect">Simpan &amp; hubungkan</button>${A.nlm.connected() ? '<button class="btn alt" type="button" data-nlm="off">Putuskan</button>' : ''}</div>
+      <div id="nlm-msg" role="status" style="font-size:14px;margin-top:8px">${A.nlm.connected() ? '<span class="s-done">Terhubung untuk sesi ini.</span>' : ''}</div></div>`; }
+  app.addEventListener('click', async (e) => { const b = e.target.closest('[data-nlm]'); if (!b) return; const P = S.cur, k = b.dataset.nlm, say = (t, c = '') => { const m = $('#nlm-msg'); if (m && (k !== 'send' || S.cur === P)) m.innerHTML = `<span class="${c}">${esc(t)}</span>`; };
+    if (k === 'off') { A.nlm.disconnect(); viewSettings(); return; }
+    if (k === 'connect') { const id = A.nlm.parseId($('#nlm-id').value); if (!id) { say('Client ID tidak dikenali. Bentuknya angka-huruf.apps.googleusercontent.com', 's-failed'); return; } $('#nlm-id').value = id; if (id !== A.nlm.clientId()) A.nlm.setClientId(id); }
+    if (S.nlmBusy) return; S.nlmBusy = true; b.disabled = true; say('Menunggu Google…');
+    try { await A.nlm.connect();
+      if (k === 'connect') { const n = (await A.nlm.list()).length; say(`Terhubung. ${n >= 100 ? '100 atau lebih' : n} notebook terbaca. Buka artikel yang selesai, tab Unduhan, lalu tekan Kirim ke NotebookLM.`, 's-done'); }
+      else { P.nlm = P.nlm || {}; const r = await A.nlm.send(P.nlm, P.manuscript.title || P.topic, nlmPlan(P), (t) => say(t), () => saveProject(P));
+        const t = `${r.added} sumber terkirim${r.skipped ? `, ${r.skipped} sudah ada` : ''}${r.failed.length ? `, ${r.failed.length} ditolak Google (${r.failed.slice(0, 2).join(' · ')})` : ''}. Google masih memproses isinya beberapa saat.`;
+        if (S.cur === P && $('#nlm-msg') && $('#tabbody')) $('#tabbody').innerHTML = tabBody(P, 'dl'); say(t, r.failed.length ? 's-waiting' : 's-done'); } }
+    catch (err) { say((err.message || String(err)) + (k === 'send' && P && P.nlm && P.nlm.name ? ' Yang sudah terkirim tetap tersimpan; tekan lagi untuk melanjutkan.' : ''), 's-failed'); }
+    finally { S.nlmBusy = false; b.disabled = false; } });
 
   function bindProject(P) { S.cur = P; }
   app.addEventListener('change', async (e) => { const inp = e.target; if (!inp || inp.id !== 'g-imp' || !inp.files || !inp.files[0]) return; const P = S.cur; if (!P) return;
@@ -7315,7 +7425,7 @@ ${ex}`;
         <div id="ai-status" style="margin-top:12px"></div>
         <p style="font-size:12.5px;color:var(--mute);margin:10px 0 0">Cara kerja: untuk setiap kunci, studio membaca daftar model yang aktif di akun Anda dan memilih yang terkuat untuk menulis naskah (kelas A/B) dan yang tercepat untuk penyaringan. Bila satu model kehabisan kuota, model lain di kunci yang sama dicoba, lalu kunci berikutnya. Penulisan naskah tidak pernah diturunkan ke model kecil; bila hanya model kecil yang tersisa, proses dijeda aman dan dilanjutkan otomatis.</p>
       </form>
-      <div class="card"><h2 style="font-size:20px;margin-top:0">2. Uji Koneksi Layanan</h2><table class="stack"><thead><tr><th>Layanan</th><th>Fungsi</th><th>Status</th><th></th></tr></thead><tbody>${rows.map(([k, n, d]) => `<tr><td><b>${n}</b></td><td>${d}</td><td id="st-${k}">Belum diuji</td><td><button class="btn sm alt" data-test="${k}">Uji</button></td></tr>`).join('')}</tbody></table></div></div></section>`;
+      <div class="card"><h2 style="font-size:20px;margin-top:0">2. Uji Koneksi Layanan</h2><table class="stack"><thead><tr><th>Layanan</th><th>Fungsi</th><th>Status</th><th></th></tr></thead><tbody>${rows.map(([k, n, d]) => `<tr><td><b>${n}</b></td><td>${d}</td><td id="st-${k}">Belum diuji</td><td><button class="btn sm alt" data-test="${k}">Uji</button></td></tr>`).join('')}</tbody></table></div>${nlmSettings()}</div></section>`;
     for (let i = 0; i < 8; i++) {
       const sel = $(`#p-prov-${i}`);
       if (sel) sel.addEventListener('change', () => { const p = PSET[sel.value]; $(`#p-mod-${i}`).placeholder = p ? 'Otomatis: model terbaik dibaca dari akun' : 'Otomatis terbaik'; });
