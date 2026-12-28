@@ -150,7 +150,7 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
 </head>
 <body>
 <header class="top"><div class="wrap">
-  <a class="brand" href="#home">Autonomous Research <span>Studio</span><small>v10.3</small></a>
+  <a class="brand" href="#home">Autonomous Research <span>Studio</span><small>v10.3.1</small></a>
   <nav aria-label="Navigasi utama">
     <a href="#home" data-nav="home">Beranda</a>
     <a href="#articles" data-nav="articles">Artikel Saya</a>
@@ -6201,7 +6201,7 @@ ${ex}`;
 (function (G) {
   'use strict';
   const A = (G.ARS = G.ARS || {}), API = 'https://notebook.googleapis.com/v1', SCOPE = 'https://www.googleapis.com/auth/notebook';
-  const KEY = 'nlm_client_id', DEFAULT_CLIENT_ID = '';
+  const KEY = 'nlm_client_id', DEFAULT_CLIENT_ID = '805185354454-rnopmp41g4q21e8tkdsbgbtajr6bpqgq.apps.googleusercontent.com' /* public identifier, not a secret; works only from the owner's registered address */;
   const MAX_BYTES = 900000, MAX_WEB = 35; // API: 1 MB per text source; free plan: 50 sources per notebook
   let token = null, until = 0, gsi = null;
   const nlm = { gapMs: 3200, retryMs: 30000 }; // CreateSource: 20 per minute per user
@@ -6220,7 +6220,7 @@ ${ex}`;
       callback: (r) => { if (r.error || !r.access_token) return no(fail(`Google menolak: ${r.error_description || r.error || 'tanpa token'}`, 'auth'));
         if (!G.google.accounts.oauth2.hasGrantedAllScopes(r, SCOPE)) return no(fail('Izin NotebookLM belum dicentang di jendela Google. Coba lagi dan centang izinnya.', 'auth'));
         token = r.access_token; until = Date.now() + (Number(r.expires_in) || 3600) * 1000 - 60000; ok(); },
-      error_callback: (e) => no(fail(e && e.type === 'popup_failed_to_open' ? 'Jendela Google diblokir browser. Izinkan pop-up untuk alamat ini.' : 'Jendela Google ditutup sebelum selesai.', 'popup')) }).requestAccessToken(); }); };
+      error_callback: (e) => no(fail(e && e.type === 'popup_failed_to_open' ? 'Jendela Google diblokir browser. Izinkan pop-up untuk alamat ini.' : 'Jendela Google ditutup sebelum selesai. Bila di sana tertulis "Access blocked", Gmail itu belum terdaftar sebagai Test user di menu Audience.', 'popup')) }).requestAccessToken(); }); };
   nlm.disconnect = () => { const t = token; token = null; until = 0; try { if (t) G.google.accounts.oauth2.revoke(t, () => {}); } catch (e) { /* already gone */ } };
   function explain(status, body) { const e = (body && body.error) || {}, m = String(e.message || ''), all = JSON.stringify(e);
     if (status === 401) { token = null; return fail('Sesi Google habis. Tekan tombolnya lagi untuk melanjutkan.', 'auth'); }
