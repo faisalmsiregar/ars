@@ -150,7 +150,7 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
 </head>
 <body>
 <header class="top"><div class="wrap">
-  <a class="brand" href="#home">Autonomous Research <span>Studio</span><small>v12.2</small></a>
+  <a class="brand" href="#home">Autonomous Research <span>Studio</span><small>v13.0</small></a>
   <nav aria-label="Navigasi utama">
     <a href="#home" data-nav="home">Beranda</a>
     <a href="#articles" data-nav="articles">Artikel Saya</a>
@@ -1636,6 +1636,7 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
     if (P.method === 'conceptual' && !P.wf && !Object.keys(P.steps || {}).length) P.wf = 'c2'; // new conceptual projects use the A–K workflow
     const steps = stepsOf(P);
     P.steps = P.steps || {}; P.status = 'running'; P.blocker = null; P.error = null; upd();
+    if (A.fillAbstracts && !(A.providers && A.providers.insideClaude()) && P.ftVer !== 2 && !P.manuscript && ['scoping', 'slr', 'meta', 'narrative'].includes(P.method) && ((P.steps.fulltext || {}).state === 'done')) { delete P.snowball; resetFrom(P, 'snowball'); P.ftVer = 2; log(P, 'Diperbarui: penelusuran sitasi dan pengambilan full-text diulang dengan cara yang benar. Skrining dan charting yang sudah ada tetap dipakai; studi yang mendapat full-text dibaca ulang.'); await svc.save(P); upd(); }
     for (const id of steps) {
       const S = (P.steps[id] = P.steps[id] || { state: 'pending', attempts: 0, diag: [] });
       if (S.state === 'done') continue;
@@ -1917,6 +1918,7 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
   STEPS.screen = async (P, svc, upd) => {
     const pr = P.protocol, Q = screenPrompts(P), size = 30; // v10.5: fewer calls (free engines count requests); too big for an engine = split automatically
     P.screenA = P.screenA || {}; P.screenB = P.screenB || {};
+    if (A.fillAbstracts) { const fa = await A.fillAbstracts(P.studies); if (fa.filled) log(P, `Abstrak dilengkapi untuk ${fa.filled} dari ${fa.missing} rekaman yang semula tanpa abstrak.`); }
     const item = (s) => ({ id: s.id, title: s.title, year: s.year, type: s.type, venue: s.venue, abstract: trim(s.abstract, 1500) || '(no abstract)' });
     const nb = Math.ceil(P.studies.length / size), doneB = () => Math.ceil(Object.keys(P.screenA).length / size) + Math.ceil(Object.keys(P.screenB).length / size);
     for (const [key, prompt, rev] of [['screenA', Q.A, false], ['screenB', Q.B, true]]) {
@@ -1942,7 +1944,7 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
     const agreed = P.studies.filter((s) => P.screenA[s.id].dec === P.screenB[s.id].dec && P.screenA[s.id].dec !== 'unsure');
     const toAdj = P.studies.filter((s) => !(P.screenA[s.id].dec === P.screenB[s.id].dec && P.screenA[s.id].dec !== 'unsure'));
     P.screen = P.screen || {};
-    for (const s of agreed) if (!P.screen[s.id] || P.screen[s.id].by !== 'researcher') P.screen[s.id] = { ...P.screenA[s.id], by: 'two independent AI passes (agreed)' };
+    for (const s of agreed) if (!P.screen[s.id] || (P.screen[s.id].by !== 'researcher' && !P.screen[s.id].rechecked && P.screen[s.id].code !== 'RETRACTED')) P.screen[s.id] = { ...P.screenA[s.id], by: 'two independent AI passes (agreed)' };
     const allowUnsure = P.method !== 'bibliometric' && P.method !== 'bslr'; // other methods carry unsure records to full-text assessment
     const settle = async (list, label, mark) => { let at = 0; const parts = chunk(list, 15);
     for (const batch of parts) { prog(P, at++, parts.length, label); upd();
@@ -1973,7 +1975,7 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
     P.screenStats = { ...(retraction ? { retraction_check: retraction } : {}), ...(P.calibration ? { calibration_recheck: P.calibration } : {}), ...(P.protocol.precision ? { search_precision_sample: { sampled: P.protocol.precision.sampled, relevant: P.protocol.precision.relevant } } : {}), screened: P.studies.length, kappa: k && +k.kappa.toFixed(2), kappa_basis: 'Cohen kappa over three categories (include, exclude, unsure)', agreement_percent: +(100 * agreed.length / Math.max(1, P.studies.length)).toFixed(1), agreement_basis: 'both passes gave the same include or exclude decision', agreement_three_categories_percent: k && +(100 * k.agreement).toFixed(1), both_passes_unsure: bothUnsure, agreed: agreed.length, disagreed_or_unsure: toAdj.length, unsure_before_adjudication: unsureInitial, included: c.include || 0, excluded: c.exclude || 0, unsure_after: c.unsure || 0, exclusion_reasons: reasons };
     log(P, `Skrining ganda: ${agreed.length} dari ${P.studies.length} rekaman disepakati tegas (${P.screenStats.agreement_percent}%; kappa tiga kategori ${P.screenStats.kappa}); ${toAdj.length} rekaman diadjudikasi; ${c.include || 0} masuk, ${c.exclude || 0} dikeluarkan${c.unsure ? `, ${c.unsure} ragu (diteruskan)` : ''}.`);
     xlog(P, 'screen', { action: `structured dual-pass title and abstract screening against pre-specified eligibility criteria, with discrepant or uncertain records resolved through structured adjudication`,
-      ...P.screenStats, researcher_verification_sample: P.verify.sample.length, criteria_inclusion: pr.inclusion, criteria_exclusion: pr.exclusion, note: 'semi-automated dual-pass screening under researcher-defined protocol' });
+      ...P.screenStats, researcher_verification_sample: P.verify.sample.length, criteria_inclusion: pr.inclusion, criteria_exclusion: pr.exclusion, note: 'both passes and the adjudication were performed by large language models; researcher verification is reported only when it was recorded' });
     if (P.layers) P.layers.eligible = c.include || 0;
     if (!(c.include || 0) && !(c.unsure || 0)) throw new StepError('NOTHING_INCLUDED', 'Tidak ada studi lolos skrining. Kriteria kemungkinan terlalu ketat; ubah protokol.', { user: true });
   };
@@ -2010,7 +2012,9 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
     const W = [...ids].slice(0, 120), got = [], dirs = {};
     const base = { query: pr.openalex_query, search_in: 'title_and_abstract', from_year: pr.years_from, to_year: pr.years_to, types: ['article', 'review'] };
     const SQ = strandQueries(pr); let step = 0; const totalSteps = 2 * SQ.length * Math.ceil(W.length / 40);
-    for (const [dir, f] of [['backward', 'cited_by'], ['forward', 'cites']]) {
+    let links = null; if (A.citationLinks) try { links = await A.citationLinks(W); } catch (e) { log(P, 'Penelusuran sitasi luas belum bisa dijalankan; memakai cara terbatas pada query.', 'warn'); }
+    if (links) for (const dir of ['backward', 'forward']) { const L = links[dir]; let n = 0; for (const c of chunk(L.ids, 50)) { try { const r = await svc.oa.search({ raw_filter: 'openalex:' + c.join('|'), from_year: pr.years_from, to_year: pr.years_to, types: ['article', 'review'], limit: 50, include_abstracts: true }); got.push(...(r.results || []).map((w) => ({ ...A.fromOpenAlex(w), src: 'Citation searching', via: dir }))); n += (r.results || []).length; } catch (e) { const d = classify(e); if (d.user) throw e; } } dirs[dir] = { linked_works: L.linked, linked_to_minimum_seeds: L.ids.length, minimum_seeds: links.min, retrieved: n }; }
+    else for (const [dir, f] of [['backward', 'cited_by'], ['forward', 'cites']]) {
       let linked = 0, matched = 0, n = 0;
       for (const [c, sq] of chunk(W, 40).flatMap((c) => SQ.map((q) => [c, q]))) { prog(P, step++, totalSteps, 'kelompok sitasi'); upd();
         try {
@@ -2033,21 +2037,17 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
     let next = Math.max(0, ...P.studies.map((x) => +String(x.id).replace(/\D/g, '') || 0));
     const fresh = keep.map((r) => ({ ...r, abstract: trim(r.abstract, 2500), id: 'S' + ++next, sources: [`Citation searching:${r.sid}`], viaCitation: r.via }));
     P.studies.push(...fresh); P.nRecords = (P.nRecords || 0) + counted;
-    P.searchLog = [...(P.searchLog || []), { db: 'Citation searching', query: `backward (reference lists) and forward (citing works) citation searching in OpenAlex from ${W.length} records eligible after screening, limited to works meeting the same Boolean search concepts and years`, total: counted, retrieved: counted, date: new Date().toISOString().slice(0, 10), directions: dirs, other_methods: true }];
+    P.searchLog = [...(P.searchLog || []), { db: 'Citation searching', query: `backward (reference lists) and forward (citing works) citation searching in OpenAlex from ${W.length} records eligible after screening, ${links ? `limited to works linked to at least ${links.min} of them (up to 150 per direction, most strongly linked first) and to the review years, without the Boolean terms` : 'limited to works meeting the same Boolean search concepts and years'}`, total: counted, retrieved: counted, date: new Date().toISOString().slice(0, 10), directions: dirs, other_methods: true }];
     const before = new Set(candidates(P).map((x) => x.id));
     if (fresh.length) await STEPS.screen(P, svc, upd);
     const newEligible = candidates(P).filter((x) => !before.has(x.id)).length;
     P.snowball = { seeds: W.length, ...dirs, records: counted, duplicates_of_database_records: dup, new_records_screened: fresh.length, new_records_eligible: newEligible, done: true };
     log(P, `Penelusuran sitasi: ${counted} rekaman (${dup} duplikat), ${fresh.length} rekaman baru diskrining, ${newEligible} lolos ke tahap full-text.`);
-    xlog(P, 'search', { action: 'citation searching (backward and forward) in OpenAlex from records eligible after screening, restricted to the Boolean search concepts and years, one iteration, screened with the same dual procedure', ...P.snowball });
+    xlog(P, 'search', { action: 'citation searching (backward and forward) in OpenAlex from records eligible after screening, one iteration, screened with the same dual procedure', ...P.snowball });
   };
 
   STEPS.fulltext = async (P, svc, upd) => {
     const cand = candidates(P);
-    // v10.1: Europe PMC finds open-access PMC copies that the DOI→PMCID converter misses (recent or publisher-deposited articles)
-    if (A.providers && A.providers.epmc && A.providers.epmc.pmcidForDoi) for (const s of cand.filter((x) => !x.pmcid && x.doi).slice(0, 80)) {
-      try { const id = await A.providers.epmc.pmcidForDoi(s.doi); if (id) s.pmcid = id; } catch (e) { break; } // unreachable (e.g. inside Claude): keep the PubMed route only
-    }
     const needPmc = cand.filter((s) => !s.pmcid && s.doi);
     for (const c of chunk(needPmc, 50)) {
       try {
@@ -2063,7 +2063,7 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
         const r = await svc.pm.fulltext({ pmc_ids: c.map((s) => s.pmcid) });
         for (const a of (r && r.articles) || []) {
           const id = (a.identifiers || {}).pmcid; const s = c.find((x) => x.pmcid === id || x.pmcid === 'PMC' + id);
-          if (s && a.full_text && a.full_text.length > 1500) { svc.ft.set(s.id, a.full_text); P.fulltext[s.id] = { status: 'pmc', chars: a.full_text.length, pmcid: s.pmcid }; }
+          if (s && a.full_text && a.full_text.length > 1500) { svc.ft.set(s.id, a.full_text); P.fulltext[s.id] = { status: 'pmc', chars: a.full_text.length, pmcid: s.pmcid }; if (P.extract && P.extract[s.id] && !/full text/.test(P.extract[s.id].basis || '')) delete P.extract[s.id]; } // charted again from the full text
         }
       } catch (e) { const d = classify(e); if (d.user) throw e; log(P, `Full-text ${c.map((s) => s.pmcid).join(', ')} tidak bisa diambil (${d.code}).`, 'warn'); }
       upd();
@@ -2071,7 +2071,7 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
     for (const s of cand) if (!P.fulltext[s.id]) P.fulltext[s.id] = { status: s.abstract ? 'abstract' : 'none' };
     for (const s of cand) Object.assign(P.fulltext[s.id], ftAccess(s, P.fulltext[s.id])); // legal-access status (spec part 5), kept beside the legacy status
     const n = cand.filter((s) => P.fulltext[s.id].status === 'pmc').length;
-    P.ftCoverage = { candidates: cand.length, fulltext: n, abstractOnly: cand.length - n };
+    P.ftVer = 2; P.ftCoverage = { candidates: cand.length, fulltext: n, abstractOnly: cand.length - n };
     log(P, `Full-text legal (PubMed Central) didapat untuk ${n} dari ${cand.length} studi; sisanya dinilai dari abstrak.`);
     xlog(P, 'fulltext', { action: 'legal open full text retrieved from PubMed Central (DOI to PMCID conversion)', candidates: cand.length, full_text_retrieved: n, assessed_on_title_and_abstract_only: cand.length - n });
   };
@@ -2126,7 +2126,7 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
     if (A.c2 && A.c2.is(P)) return A.c2.readPrompt(P, s, src);
     const head = `You are extracting data for a ${METHODS[P.method].label}.\nReview question: ${P.protocol.question}\nInclusion: ${JSON.stringify(P.protocol.inclusion || [])}\nExclusion: ${JSON.stringify(P.protocol.exclusion || [])}\n` +
       `Source available: ${src.kind}. Every "quote" MUST be copied verbatim (exact words) from the SOURCE TEXT; if something is not reported, use null and do not guess. Numbers must be copied exactly.\n`;
-    const elig = `"eligible": boolean (apply the criteria to this source), "exclusion_code": null or one of ["POPULATION","INTERVENTION_OR_CONCEPT","OUTCOME","DESIGN","SECONDARY_STUDY","NOT_EMPIRICAL","INSUFFICIENT_INFORMATION","OTHER"], "exclusion_reason": string|null,`;
+    const elig = `"eligible": boolean (apply the criteria to this source), "exclusion_code": null or one of ["POPULATION","INTERVENTION_OR_CONCEPT","OUTCOME","DESIGN","SECONDARY_STUDY","NOT_EMPIRICAL","INSUFFICIENT_INFORMATION","OTHER"], "exclusion_reason": string|null,`, eligNote = `${(P.protocol.strands || []).length ? 'ELIGIBILITY: addressing ONE evidence strand is enough; never exclude a source because another strand is absent. ' : ''}${P.method === 'scoping' ? 'Reviews, instrument development, programme descriptions and descriptive studies are admissible unless a listed exclusion criterion names them. ' : ''}Chart all fields even when you judge the source ineligible.\n`;
     const base = `"design": string|null, "design_quote": string|null, "country": string|null (where the study was conducted, not context statistics), "setting": string|null, "population": string|null, "sample_size": integer|null, "sample_quote": string|null,`;
     const schema = {
       slr: `{${elig} ${base} "intervention": string|null, "comparator": string|null, "duration": string|null,\n"outcomes": [{"outcome": string, "measure": string|null, "finding": one sentence of what the study FOUND (not its aim), "direction": "favourable"|"null"|"mixed"|"unfavourable"|"unclear", "quote": verbatim RESULT sentence supporting it}],\n${APPRAISAL_SCHEMA(SLR_TOOLS)},\n"limitations": string|null}\nChoose the appraisal tool from the study design (do not use one tool for every design):\n${toolGuide(SLR_TOOLS)}`,
@@ -2135,7 +2135,7 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
       meta: `{${elig} ${base} "intervention": string|null, "comparator": string|null,\n"outcomes": [{"outcome": string, "finding": string, "direction": "favourable"|"null"|"mixed"|"unfavourable"|"unclear", "quote": verbatim}],\n"effects": [{"outcome": string, "timepoint": string|null, "type": "means"|"2x2"|"estimate_ci", "measure": "SMD"|"MD"|"OR"|"RR"|"HR"|"r"|null,\n  "g1": {"label": string, "mean": number|null, "sd": number|null, "n": integer|null, "events": integer|null}, "g2": {same for comparison group},\n  "estimate": number|null, "ci_low": number|null, "ci_high": number|null, "quote": verbatim text or table row containing these numbers}],\n${APPRAISAL_SCHEMA(META_TOOLS)}}\nFor effects prefer post-intervention means/SD/n per group; if SE is given instead of SD write it only if you also convert nothing — leave sd null.\nRisk of bias by design:\n${toolGuide(META_TOOLS)}`,
       conceptual: `{${elig} "source_type": "theoretical"|"conceptual"|"review"|"empirical",\n"constructs": [{"name": string, "definition": string, "quote": verbatim}],\n"theories": [{"name": string, "role": "grounding"|"tested"|"proposed"|"critiqued", "quote": verbatim|null}],\n"relationships": [{"from": construct, "to": construct, "type": "positive"|"negative"|"moderating"|"mediating"|"conceptual", "quote": verbatim}],\n"key_argument": string, "argument_quote": verbatim|null}`,
     }[P.method];
-    return `${head}Return ONLY JSON:\n${schema}\n\nSTUDY: ${s.title} (${s.year || 'n.d.'})\nSOURCE TEXT:\n${trim(src.text, 45000)}`;
+    return `${head}${eligNote}Return ONLY JSON:\n${schema}\n\nSTUDY: ${s.title} (${s.year || 'n.d.'})\nSOURCE TEXT:\n${trim(src.text, 45000)}`;
   }
 
   function verifyExtraction(P, x, srcText) {
@@ -2167,9 +2167,23 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
       P.extract[s.id] = { ...verifyExtraction(P, x, src.text), basis: src.kind };
       if (++n % 4 === 0) { prog(P, all.length - todo.length + n, all.length, 'studi diekstraksi'); await svc.save(P); upd(); }
     });
+    let conf = null;
+    if (['scoping', 'slr', 'meta', 'narrative'].includes(P.method)) { // exclusions at this stage need two assessments, like screening
+      const rej = all.filter((s) => { const x = P.extract[s.id]; return x && !x.eligible && x.exclusion_code !== 'INSUFFICIENT_INFORMATION' && !x.confirmed; }); let at = 0; const parts = chunk(rej, 8);
+      for (const batch of parts) { prog(P, at++, parts.length, 'kelompok studi yang ditolak diperiksa ulang'); upd();
+        const ask = async (its) => { try { return await askJSON(svc, `You are the second assessor of eligibility for a ${METHODS[P.method].label}. A first assessor excluded these sources. Judge each one yourself; do not simply follow the first reason.\nQuestion: ${P.protocol.question}\nINCLUSION criteria (all must hold):\n${(P.protocol.inclusion || []).map((x, n) => `${n + 1}. ${x}`).join('\n')}\nEXCLUSION criteria (any one excludes):\n${(P.protocol.exclusion || []).map((x, n) => `${n + 1}. ${x}`).join('\n')}\n${(P.protocol.strands || []).length ? 'One strand is enough.\n' : ''}${critOut}\nRECORDS:\n${JSON.stringify(its)}`, 'complex', (v) => (Array.isArray(v) ? null : 'not an array')); }
+          catch (e) { if (e && ['too_large', 'AI_INVALID_OUTPUT'].includes(e.code) && its.length > 1) { const h = Math.ceil(its.length / 2); return [...await ask(its.slice(0, h)), ...await ask(its.slice(h))]; } throw e; } };
+        const items = []; for (const s of batch) { const src = await sourceText(P, svc, s); items.push({ id: s.id, title: s.title, year: s.year, text: trim(src.text, 2600), first_assessor: `${P.extract[s.id].exclusion_code || ''}: ${P.extract[s.id].exclusion_reason || ''}` }); }
+        const by = new Map((await ask(items)).map((a) => [String(a.id), norm(a)]));
+        for (const s of batch) { const d = by.get(s.id), x = P.extract[s.id]; if (!d) { x.confirmed = 'single assessment'; continue; } if (d.dec === 'exclude') { x.confirmed = 'two assessments'; continue; }
+          let y = x; if (!((x.main_findings || x.outcomes || []).length)) { const src = await sourceText(P, svc, s); y = { ...verifyExtraction(P, await askJSON(svc, extractPrompt(P, s, src) + '\nNOTE: eligibility has been settled by the second assessor: this source IS eligible. Set "eligible": true and chart it.', 'default', (v) => (typeof v.eligible === 'boolean' ? null : 'missing eligible')), src.text), basis: src.kind }; }
+          P.extract[s.id] = { ...y, eligible: true, exclusion_code: null, exclusion_reason: null, confirmed: 'overturned by second assessment', first_reason: x.exclusion_reason || null }; }
+        await svc.save(P); upd(); }
+      const L = all.map((s) => P.extract[s.id]).filter((x) => x && x.confirmed); conf = { exclusions_checked: L.length, confirmed: L.filter((x) => x.confirmed === 'two assessments').length, overturned: L.filter((x) => /overturned/.test(x.confirmed)).length };
+      if (L.length) log(P, `Penolakan di tahap charting diperiksa dua kali: ${conf.confirmed} tetap ditolak, ${conf.overturned} dikembalikan.`); }
     const inc = included(P).length;
     log(P, `Ekstraksi selesai: ${inc} studi memenuhi syarat setelah penilaian teks.`);
-    xlog(P, 'extract', { action: `structured eligibility confirmation and data charting from available source texts, with every extracted finding anchored to a verified verbatim quotation${P.method === 'slr' || P.method === 'meta' ? '; risk-of-bias or quality appraisal with the instrument matching each study design (RoB 2, ROBINS-I, JBI, CASP, MMAT; overall judgements computed by software)' : ''}`, assessed: candidates(P).length, eligible_after_text_assessment: inc });
+    xlog(P, 'extract', { action: `structured eligibility confirmation and data charting from available source texts, with every extracted finding anchored to a verified verbatim quotation${P.method === 'slr' || P.method === 'meta' ? '; risk-of-bias or quality appraisal with the instrument matching each study design (RoB 2, ROBINS-I, JBI, CASP, MMAT; overall judgements computed by software)' : ''}`, assessed: candidates(P).length, eligible_after_text_assessment: inc, ...(conf ? { second_assessment_of_exclusions: conf } : {}) });
     if (!inc) throw new StepError('NOTHING_ELIGIBLE', 'Tidak ada studi yang memenuhi syarat setelah penilaian teks. Tinjau kriteria protokol.', { user: true });
   };
   const included = (P) => candidates(P).filter((s) => P.extract && P.extract[s.id] && P.extract[s.id].eligible);
@@ -2249,7 +2263,12 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
       const dom = await mapDomains(svc, inc.map((s) => X(s).concept), 'concept descriptions from sources');
       an.concepts = tally(inc.map((s) => dom[X(s).concept] || 'Other'));
       an.populations = tally(inc.map((s) => X(s).population && X(s).population.slice(0, 60)));
-      an.map = inc.map((s) => ({ id: s.id, type: X(s).evidence_type, concept: dom[X(s).concept] || 'Other', country: X(s).country }));
+      const ST = (P.protocol || {}).strands || []; let sb = {};
+      if (ST.length > 1) { const L = ST.map((x, i) => `${'ABC'[i]} = ${x.name}: ${x.definition}`).join('\n');
+        for (const c of chunk(inc.filter((s) => !X(s).strand), 25)) { const v = await askJSON(svc, `Assign every source to the evidence strand(s) it really addresses.\n${L}\nReturn ONLY JSON [{"id": "...", "strand": letters such as "A", "B" or "AB" when it truly addresses both}].\nSOURCES:\n${JSON.stringify(c.map((s) => ({ id: s.id, title: s.title, concept: X(s).concept, population: X(s).population })))}`, 'default', (z) => (Array.isArray(z) ? null : 'not an array'));
+          for (const a of v) { const x = P.extract[String(a.id)], t = String(a.strand || '').toUpperCase().replace(/[^A-C]/g, ''); if (x && t) x.strand = [...new Set(t)].sort().join(''); } }
+        const has = (ch) => inc.filter((s) => (X(s).strand || '').includes(ch)); an.strands = { definitions: ST.map((x, i) => ({ strand: 'ABC'[i], name: x.name, sources: has('ABC'[i]).length, keys: has('ABC'[i]).map((s) => s.id) })), bridging_sources: inc.filter((s) => (X(s).strand || '').length > 1).map((s) => s.id), unassigned: inc.filter((s) => !X(s).strand).length }; }
+      an.map = inc.map((s) => ({ id: s.id, strand: X(s).strand, type: X(s).evidence_type, concept: dom[X(s).concept] || 'Other', country: X(s).country }));
     }
     return an;
   }
@@ -2461,6 +2480,7 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
     if (an.appraisalSummary) pk.appraisal_summary = an.appraisalSummary;
     const prv = (P.protocol || {}).prior_reviews; if (prv && prv.top) pk.prior_reviews = { found: prv.total, source: prv.source, overlap: prv.overlap ? prv.overlap.overlap : 'not assessed', closest: prv.overlap ? prv.overlap.closest : prv.top.slice(0, 3), unaddressed: prv.overlap ? prv.overlap.unaddressed : null, rule: 'position the contribution against these existing reviews; never claim to be the first review unless none was found, and then only as "no previous review was found in OpenAlex"' };
     if ((P.protocol || {}).framework) pk.question_framework = P.protocol.framework;
+    if (an.strands) pk.evidence_strands = { ...an.strands, rule: 'report each strand separately, then what connects them; the number of bridging sources is the measured size of the gap between the strands' };
     if (an.evidenceTypes) Object.assign(pk, { evidence_types: an.evidenceTypes, concepts: an.concepts, populations: an.populations });
     if (P.method === 'meta') pk.meta = { network_meta_analyses: (an.nma || []).map((m) => (m.error ? { outcome: m.domain, not_performed: m.error } : { outcome: m.domain, measure: m.measure, reference: m.reference, treatments: m.treatments, studies: m.studies, tau2: m.tau2, heterogeneity: m.heterogeneity, inconsistency: m.inconsistency, versus_reference: m.vs_reference.map((v) => ({ treatment: v.a, estimate: +v.est.toFixed(3), ci: [+v.lo.toFixed(3), +v.hi.toFixed(3)], p: +v.p.toFixed(4), direct_studies: v.direct_studies })), sucra: m.sucra, direction_rule: m.direction_rule, reporting_rule: 'Report NMA results exactly as computed. A high SUCRA is not proof of superiority: always pair it with the effect estimate and CI; state inconsistency results; do not rank treatments when the direction rule says it was not determinable.' })), effect_rows_verified: an.effectRows, groups: an.metaGroups, pooled: (an.pooled || []).map((p) => ({ certainty: p.certainty, model: p.model, compatibility: p.compatibility, domain: p.domain, measure: p.measure, k: p.k, estimate: +p.display.est.toFixed(2), ci: [+p.display.lo.toFixed(2), +p.display.hi.toFixed(2)], p: +p.re.p.toPrecision(2), tau2: +p.re.tau2.toFixed(3), I2_percent: +p.re.I2.toFixed(1), Q: +p.re.Q.toFixed(2), Q_df: p.re.df, Q_p: +p.re.pQ.toPrecision(2), prediction_interval: p.display.piLo == null ? null : [+p.display.piLo.toFixed(2), +p.display.piHi.toFixed(2)], DL_estimate: +(p.ratio ? Math.exp(p.dl.estimate) : p.dl.estimate).toFixed(2), leave_one_out_range: p.looRange.map((x) => +x.toFixed(2)), egger: p.egger && { intercept: +p.egger.intercept.toFixed(2), p: +p.egger.p.toPrecision(2) }, studies: p.studies.map((s) => s.id) })), poolable: an.poolable };
     if (P.method === 'conceptual') Object.assign(pk, { constructs: an.constructs.slice(0, 14).map((c) => ({ construct: c.name, sources: c.n, definitions: c.defs.slice(0, 4) })), theories: an.theories.slice(0, 12), relationships: an.relations.slice(0, 20), source_types: an.sourceTypes });
@@ -2492,10 +2512,14 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
   const METHOD_REFS_C2 = [['W3012440800', 'four approaches to conceptual articles (theory synthesis, theory adaptation, typology, model)'], ['W3126135051', 'types of conceptual contribution'], ['W2121854318', 'integrative literature review'], ['W2044744663', 'what constitutes a theoretical contribution'], ['W4229010617', 'OpenAlex database']]; // verified in OpenAlex (resolve_references, 2026-12-05)
   const methodRefsOf = (P) => (A.c2 && A.c2.is(P) ? METHOD_REFS_C2 : METHOD_REFS[P.method] || []);
   const GUIDE = { slr: 'PRISMA 2020', scoping: 'PRISMA-ScR', meta: 'PRISMA 2020', bibliometric: 'BIBLIO', bslr: '10-Step B-SLR (Marzi et al., 2025)', narrative: 'SANRA (Baethge et al., 2019)', conceptual: null };
+  /** v13.0: the disclosure says what really happened; it never claims human checks that were not recorded. */
+  function aiStatement(P) { const v = P.verify && P.verify.stats, conceptual = P.method === 'conceptual', auto = P.autopilot !== false && P.autopilot !== undefined;
+    let eng = ''; try { eng = [...new Set((A.providers.getCfg().pool || []).filter((x) => x && x.apiKey).map((x) => ((A.providers.PRESETS[x.provider] || {}).name || x.provider).split(' (')[0]))].join(', '); } catch (e) { /* not available */ }
+    return `Large language models${eng ? ` (accessed through ${eng})` : ''} were used in the software Autonomous Research Studio to draft the protocol and search strings, to ${conceptual ? 'select and read the literature' : 'screen titles and abstracts in two separate passes with adjudication of disagreements'}, to chart data from the source texts, and to draft the manuscript. Software checks compared quotations, numbers and references with the source records. ${auto ? 'The protocol was accepted in the automatic mode of the software.' : 'The protocol was approved before the search was run.'} ${v ? 'The researcher verified a sample of the screening decisions.' : 'No human verification of the screening decisions was recorded.'} The authors take full responsibility for the content of this article.`; }
   function methodsFactsOf(P) {
     return { reporting_guideline: A.c2 && A.c2.is(P) ? null : GUIDE[P.method], method_references: methodRefsOf(P).map(([id, role]) => ({ key: 'M_' + id, supports: role })),
       execution_log: (P.exec || []).filter((e) => !['write', 'audit', 'translate', 'contribution'].includes(e.step)).map(({ t, ...rest }) => (rest.step === 'discover' ? { step: 'synthesis', action: 'exploratory statistical tests of patterns in the charted data, adjusted with the Benjamini–Hochberg procedure; interpretive statements were kept only when supported by the charted counts', statistical_tests: rest.statistical_tests } : rest)), data_layers: P.layers || null, protocol_question: P.protocol.question,
-      ai_assistance_statement: `To enhance screening efficiency and reproducibility across large bibliographic records, a semi-automated computational workflow was utilized to assist with record deduplication, structured title-and-abstract triage, and verbatim quotation verification against source texts. All research protocols, Boolean search strings, eligibility criteria, analytical interpretations, and final manuscript decisions were established, audited, and approved by the authors, who assume full scholarly responsibility for the integrity and conclusions of this review.`,
+      ai_assistance_statement: aiStatement(P),
       researcher_verification: P.verify && P.verify.stats ? P.verify.stats : 'not performed' };
   }
   A.methodsFactsOf = methodsFactsOf; A.METHOD_REFS = METHOD_REFS;
@@ -2568,6 +2592,7 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
         note: `${m.inconsistency.verdict}${m.inconsistency.p != null ? ` (Q = ${m.inconsistency.Q_between_designs}, df = ${m.inconsistency.df}, p = ${m.inconsistency.p})` : ''}. SUCRA is the surface under the cumulative ranking curve (100% = always best); rankings are probabilistic and must be read together with the effect sizes and their uncertainty.` });
       const T = m.sucra.map((x) => x.t); out.push({ t: 'table', caption: `League table for ${m.domain}: every pairwise comparison (row versus column, ${m.measure}, 95% CI; * marks a CI that excludes ${m.ratio ? 1 : 0})`, header: ['', ...T],
         rows: T.map((a) => [a, ...T.map((b) => { if (a === b) return a; const l = m.league.find((q) => q.a === a && q.b === b); const sig = l.lo > 0 || l.hi < 0; return `${f2(l.est)} (${f2(l.lo)}, ${f2(l.hi)})${sig ? ' *' : ''}`; })]), widths: [2.4, ...T.map(() => 2)] }); });
+    if (P.method === 'scoping' && an.strands) out.push({ t: 'table', caption: 'Evidence strands and the sources that connect them', header: ['Strand', 'Sources (n)', 'References'], rows: [...an.strands.definitions.map((x) => [`${x.strand}. ${x.name}`, x.sources, x.keys.map((k) => cite(k)).join(' ')]), ['Sources addressing more than one strand', an.strands.bridging_sources.length, an.strands.bridging_sources.map((k) => cite(k)).join(' ') || '—']], widths: [4, 1.5, 5], cites: an.strands.definitions.flatMap((x) => x.keys) });
     if (P.method === 'scoping') out.push({ t: 'table', caption: 'Evidence map: sources by concept and evidence type', header: ['Concept domain', 'Evidence types', 'Sources'], rows: an.concepts.map(([c, n]) => [c, [...new Set(an.map.filter((m) => m.concept === c).map((m) => m.type))].join(', '), an.map.filter((m) => m.concept === c).map((m) => cite(m.id)).join(' ')]), widths: [3, 3, 4], cites: an.map.map((m) => m.id) });
     if (P.method === 'conceptual') { out.push({ t: 'table', caption: 'Construct definitions across sources', header: ['Construct', 'Sources', 'Definitions (paraphrased by source)'], rows: an.constructs.slice(0, 12).map((c) => [c.name, c.n, c.defs.slice(0, 3).map((d) => `${trim(d.definition, 140)} ${cite(d.id)}`).join(' | ')]), widths: [2.5, 1, 7], cites: an.constructs.flatMap((c) => c.defs.map((d) => d.id)) }); out.push({ t: 'fig', ref: 'network', caption: 'Relationships between constructs reported in included sources' }); }
     out.push(...disc(), ...contribFig(P));
@@ -6104,6 +6129,24 @@ ${ex}`;
     }
   };
 
+  async function epmcByDoi(dois, core) { const r = await fetch(`https://www.ebi.ac.uk/europepmc/webservices/rest/search?${new URLSearchParams({ query: dois.map((d) => `DOI:"${d}"`).join(' OR '), format: 'json', resultType: core ? 'core' : 'lite', pageSize: '100' })}`);
+    if (!r.ok) throw new Error('Europe PMC ' + r.status); return (((await r.json()).resultList || {}).result || []).map((x) => ({ doi: A.cleanDoi(x.doi), pmcid: x.pmcid || null, abstract: x.abstractText ? String(x.abstractText).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim() : null })).filter((x) => x.doi); }
+  /** Records without an abstract are looked up by DOI in Europe PMC and OpenAlex before anyone judges them. */
+  A.fillAbstracts = async (studies) => { const need = studies.filter((s) => !(s.abstract || '').trim() && s.doi && !s.absTried); let n = 0; if (!need.length || insideClaude()) return { missing: need.length, filled: 0 };
+    for (let i = 0; i < need.length; i += 25) { const part = need.slice(i, i + 25), put = (doi, t) => { const s = part.find((x) => A.cleanDoi(x.doi) === doi); if (s && t && t.length > 80 && !(s.abstract || '').trim()) { s.abstract = t.slice(0, 2500); n++; } };
+      try { for (const x of await epmcByDoi(part.map((s) => A.cleanDoi(s.doi)), true)) put(x.doi, x.abstract); } catch (e) { /* next source */ }
+      const left = part.filter((s) => !(s.abstract || '').trim() && !/[|,]/.test(s.doi)); if (left.length) try { const r = await oa.search({ raw_filter: 'doi:' + left.map((s) => A.cleanDoi(s.doi)).join('|'), limit: 50 }); for (const w of r.results || []) put(A.cleanDoi(w.doi), w.abstract); } catch (e) { /* stays without abstract */ }
+      part.forEach((s) => { s.absTried = true; }); }
+    return { missing: need.length, filled: n }; };
+  /** Citation searching that can find what the Boolean search missed: works linked to several eligible seeds, whatever words they use. */
+  A.citationLinks = async (W) => { const J = async (q) => { const r = await oaFetch('https://api.openalex.org/works?' + q); if (!r.ok) throw new Error('OpenAlex ' + r.status); return r.json(); }, seeds = new Set(W), back = new Map(), fwd = new Map(); let b = 0, f = 0;
+    for (let i = 0; i < W.length; i += 40) { const c = W.slice(i, i + 40);
+      for (const w of (await J(`filter=openalex:${c.join('|')}&select=id,referenced_works&per-page=50`)).results || []) for (const x of w.referenced_works || []) { const id = x.split('/').pop(); b++; if (!seeds.has(id)) back.set(id, (back.get(id) || 0) + 1); }
+      for (let page = 1; page <= 5; page++) { const r = await J(`filter=cites:${c.join('|')}&select=id,referenced_works&per-page=200&page=${page}`); if (page === 1) f += (r.meta || {}).count || 0;
+        for (const w of r.results || []) { const id = w.id.split('/').pop(); if (seeds.has(id)) continue; fwd.set(id, (w.referenced_works || []).filter((x) => seeds.has(x.split('/').pop())).length); } if ((r.results || []).length < 200) break; } }
+    const min = W.length >= 10 ? 2 : 1, top = (m) => [...m].filter(([, n]) => n >= min).sort((x, y) => y[1] - x[1]).slice(0, 150).map(([id]) => id);
+    return { min, backward: { linked: b, ids: top(back) }, forward: { linked: f, ids: top(fwd) } }; };
+
   // ------------------------------------------------------------------ Direct PubMed E-utilities (Free, CORS-enabled)
   const pm = {
     async search(p = {}) {
@@ -6137,14 +6180,33 @@ ${ex}`;
           abstract: null
         };
       });
+      try { // v13.0: the summary service has no abstracts; they come from efetch
+        const r = await fetch(`https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=pubmed&retmode=xml&id=${p.pmids.join(',')}`);
+        if (r.ok) { const doc = new DOMParser().parseFromString(await r.text(), 'text/xml'), by = new Map();
+          for (const a of doc.querySelectorAll('PubmedArticle')) { const id = a.querySelector('MedlineCitation > PMID'); if (!id) continue; by.set(id.textContent.trim(), { abstract: [...a.querySelectorAll('Article > Abstract > AbstractText')].map((x) => (x.getAttribute('Label') ? x.getAttribute('Label') + ': ' : '') + x.textContent.trim()).join(' ').trim() || null, mesh: [...a.querySelectorAll('MeshHeading > DescriptorName')].map((x) => x.textContent), keywords: [...a.querySelectorAll('KeywordList > Keyword')].map((x) => x.textContent.trim()) }); }
+          for (const a of articles) { const x = by.get(String(a.pmid)); if (x) { a.abstract = x.abstract; a.mesh_terms = x.mesh; a.keywords = x.keywords; } } }
+      } catch (e) { /* titles still usable; missing abstracts are looked up again before screening */ }
       return { articles };
     },
-    async convert(p = {}) {
-      if (!(p.ids || []).length) return { records: [] };
-      const res = await fetch(`https://www.ncbi.nlm.nih.gov/pmc/utils/idconv/v1.0/?format=json&ids=${encodeURIComponent(p.ids.join(','))}`);
-      return res.ok ? res.json() : { records: [] };
-    },
-    async fulltext() { return { articles: [] }; }
+    /** DOI -> PMCID through Europe PMC (the NCBI converter refuses requests from web pages). */
+    async convert(p = {}) { const records = [], ids = (p.ids || []).filter(Boolean); let failed = 0;
+      for (let i = 0; i < ids.length; i += 25) { const part = ids.slice(i, i + 25); let ok = false;
+        for (let t = 0; t < 3 && !ok; t++) { try { for (const x of await epmcByDoi(part)) if (x.pmcid) records.push({ doi: x.doi, pmcid: x.pmcid }); ok = true; } catch (e) { await _sleep(1200 * (t + 1)); } }
+        if (!ok) failed += part.length; }
+      if (failed && failed === ids.length) throw new A.StepError('server_unavailable', 'Europe PMC tidak menjawab.', { retryable: true });
+      return { records, failed }; },
+    /** Legal open full text from PubMed Central; Europe PMC is the second source. References and tables of contents are left out. */
+    async fulltext(p = {}) { const want = (p.pmc_ids || []).map((x) => 'PMC' + String(x).replace(/^PMC/i, '')), out = new Map();
+      const take = (xml, only) => { const doc = new DOMParser().parseFromString(xml, 'text/xml'); for (const art of doc.querySelectorAll('article')) { const body = art.querySelector('body'); if (!body) continue;
+          let id = only; if (!id) for (const n of art.querySelectorAll('front article-id')) { const v = 'PMC' + n.textContent.trim().replace(/^PMC/i, '').replace(/\.\d+$/, ''); if (/pmc/i.test(n.getAttribute('pub-id-type') || '') && want.includes(v)) id = v; } if (!id || out.has(id)) continue;
+          body.querySelectorAll('xref[ref-type="bibr"], object-id, graphic, media').forEach((n) => n.remove());
+          const abs = art.querySelector('front abstract'), parts = [abs ? 'Abstract\n' + abs.textContent : '']; const clean = (t) => String(t || '').replace(/\s+/g, ' ').trim();
+          for (const n of body.querySelectorAll('title, p, td, th')) { if (n.closest('p') && n.tagName !== 'p') continue; if (n.tagName === 'p' && n.parentElement && n.parentElement.closest('p')) continue; const t = clean(n.textContent); if (t) parts.push(n.tagName === 'title' ? '\n' + t : t); }
+          const text = parts.map((x) => x.replace(/[ \t]+/g, ' ')).join('\n').trim(); if (text.length > 1500) out.set(id, text); } };
+      const get = async (u, ms) => { const ac = new AbortController(), t = setTimeout(() => ac.abort(), ms); try { const r = await fetch(u, { signal: ac.signal }); return r.ok ? await r.text() : ''; } catch (e) { return ''; } finally { clearTimeout(t); } };
+      if (want.length) take(await get(`https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=pmc&retmode=xml&id=${want.map((x) => x.slice(3)).join(',')}`, 40000));
+      for (const id of want.filter((x) => !out.has(x))) { const x = await get(`https://www.ebi.ac.uk/europepmc/webservices/rest/${id}/fullTextXML`, 25000); if (x) take(x, id); }
+      return { articles: [...out].map(([id, full_text]) => ({ identifiers: { pmcid: id }, full_text })) }; }
   };
 
   // ------------------------------------------------------------------ Direct Crossref REST API
