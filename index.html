@@ -150,7 +150,7 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
 </head>
 <body>
 <header class="top"><div class="wrap">
-  <a class="brand" href="#home">Autonomous Research <span>Studio</span><small>v11.0</small></a>
+  <a class="brand" href="#home">Autonomous Research <span>Studio</span><small>v11.1</small></a>
   <nav aria-label="Navigasi utama">
     <a href="#home" data-nav="home">Beranda</a>
     <a href="#articles" data-nav="articles">Artikel Saya</a>
@@ -1562,7 +1562,7 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
   async function askJSON(svc, prompt, tier, validate) {
     let last;
     for (let i = 0; i < 2; i++) {
-      const text = await svc.ai.ask(i ? prompt + `\n\nYour previous answer was invalid (${last}). Return ONLY valid JSON.` : prompt, { tier });
+      const text = await svc.ai.ask(i ? prompt + `\n\nYour previous answer was invalid (${last}). Return ONLY valid JSON.` : prompt, { tier, json: true });
       try { const v = A.parseJSON(text); const p = validate ? validate(v) : null; if (p) throw new Error(p); return v; } catch (e) { last = e.message; }
     }
     throw new StepError('AI_INVALID_OUTPUT', `Jawaban AI tidak valid dua kali (${last}).`, { retryable: true });
@@ -1585,7 +1585,7 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
       let note = null;
       for (let a = 0; a < 2 && batch.length; a++) {
         let text; st.calls++;
-        try { text = await svc.ai.ask(prompt(batch, note), { tier }); } // non-format errors propagate
+        try { text = await svc.ai.ask(prompt(batch, note), { tier, json: true }); } // non-format errors propagate
         catch (e) { if (e && e.code === 'too_large' && batch.length > 1) { st.splits++; const h = Math.ceil(batch.length / 2); await one(batch.slice(0, h)); await one(batch.slice(h)); return false; } throw e; }
         let v; try { v = A.parseJSON(text); } catch (e) { if (!isAIformat(e)) throw e; st.invalid_json++; note = 'the answer was not valid JSON (' + String(e.message).slice(0, 120) + ')'; continue; }
         if (!Array.isArray(v)) { if (v && Array.isArray(v.items)) v = v.items; else { st.not_array++; note = 'the answer was not a JSON array'; continue; } }
@@ -1885,7 +1885,7 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
         const items = (rev ? [...batch].reverse() : batch).map(item);
         // v9.7: a batch too big for the engine's per-minute token limit is split in halves (down to 1 record), never dropped
         const askSplit = async (its) => { try { return await askJSON(svc, prompt(its), 'default', (v) => (Array.isArray(v) ? null : 'not an array')); }
-          catch (e) { if (e && e.code === 'too_large' && its.length > 1) { const h = Math.ceil(its.length / 2); log(P, `Batch skrining dipecah (${its.length} → ${h} + ${its.length - h}) agar muat di batas mesin AI.`); return [...await askSplit(its.slice(0, h)), ...await askSplit(its.slice(h))]; } throw e; } };
+          catch (e) { if (e && ['too_large', 'AI_INVALID_OUTPUT'].includes(e.code) && its.length > 1) { const h = Math.ceil(its.length / 2); log(P, `Batch skrining dipecah (${its.length} → ${h} + ${its.length - h}) ${e.code === 'too_large' ? 'agar muat di batas mesin AI' : 'karena format jawaban AI rusak'}.`); return [...await askSplit(its.slice(0, h)), ...await askSplit(its.slice(h))]; } throw e; } };
         const ans = await askSplit(items);
         const by = new Map(ans.map((a) => [String(a.id), a]));
         const missed = items.filter((x) => !norm(by.get(x.id))); // a record the engine skipped is asked once more, not silently marked unsure
@@ -5714,7 +5714,7 @@ ${ex}`;
     if (provider === 'mistral' || /mistral/.test(s)) { if (/embed|moderation|ocr|codestral-embed/.test(s)) return null; if (/large|medium|magistral-medium/.test(s)) return 'A'; if (/small|saba|ministral-8b|magistral-small/.test(s)) return 'B'; if (/ministral|tiny|nemo/.test(s)) return 'C'; }
     if (provider === 'cohere' || /command/.test(s)) { if (/embed|rerank|vision|light/.test(s)) return /light/.test(s) ? 'C' : null; if (/command-a|command-r-plus/.test(s)) return 'A'; if (/command-r/.test(s)) return 'B'; return 'C'; }
     if (KEYLESS[provider]) return /embed|tts|audio|image|vision-only|whisper|guard|moderation/.test(s) ? null : 'B';
-    if (/embed|tts|audio|image|imagen|veo|vision-only|whisper|guard|moderation|realtime|transcribe|search-preview|computer-use|robotics|lyria|music|customtools|deep-research|antigravity/.test(s)) return null;
+    if (/embed|tts|audio|image|imagen|veo|vision-only|whisper|guard|moderation|realtime|transcribe|search-preview|computer-use|robotics|lyria|banana|omni|music|customtools|deep-research|antigravity/.test(s)) return null;
     if (provider === 'gemini' || /google\/gemini/.test(s)) { if (/gemma/.test(s)) return 'C'; if (/flash-lite|nano/.test(s)) return 'C'; if (/pro/.test(s)) return 'A'; if (/flash|hydrogen/.test(s)) return 'B'; return 'C'; }
     if (provider === 'anthropic' || /anthropic\/|claude/.test(s)) { if (/opus|sonnet/.test(s)) return 'A'; if (/haiku/.test(s)) return 'B'; return 'B'; }
     if (/gpt-oss-(?:1\d\d)b|gpt-oss-120/.test(s)) return 'B'; if (/gpt-oss/.test(s)) return 'C';
@@ -5810,7 +5810,12 @@ ${ex}`;
       catch (e) { const c = e && e.code; if (/usage_limit|rate|quota/i.test(String(c || e.message))) throw err('quota_exhausted', 'Batas pemakaian Claude tercapai.'); throw e; }
     }
     if (it.provider === 'gemini') {
-      const res = await aiFetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': it.apiKey }, body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { temperature, maxOutputTokens: 16384 } }) }, o);
+      // v11.1: structured answers are requested as real JSON, and bulk work (screening, coding) uses light reasoning: seconds instead of a minute
+      const gen = { temperature, maxOutputTokens: 16384 }, plain = { ...gen };
+      if (o.json && !/gemma/.test(model)) { gen.responseMimeType = 'application/json'; if (o.tier !== 'complex' && /gemini-(?:[3-9]|flash|helium)/.test(model)) gen.thinkingConfig = { thinkingLevel: 'low' }; }
+      const send = (generationConfig) => aiFetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': it.apiKey }, body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig }) }, o);
+      let res = await send(gen);
+      if (res.status === 400 && gen.responseMimeType) { const why = await res.clone().text().catch(() => ''); if (/thinking|mime|generation_?config|json mode/i.test(why)) res = await send(plain); } // a model without these options is asked the ordinary way
       if (!res.ok) throw await httpErr(res, 'Gemini');
       const d = await res.json(); const c = (d.candidates || [])[0] || {}; const txt = ((c.content || {}).parts || []).map((x) => x.text || '').join('');
       if (!txt) throw err(c.finishReason === 'SAFETY' ? 'blocked_content' : 'empty', `Gemini: jawaban kosong (${c.finishReason || 'tanpa alasan'}).`); return txt;
