@@ -150,7 +150,7 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
 </head>
 <body>
 <header class="top"><div class="wrap">
-  <a class="brand" href="#home">Autonomous Research <span>Studio</span><small>v11.3</small></a>
+  <a class="brand" href="#home">Autonomous Research <span>Studio</span><small>v11.4</small></a>
   <nav aria-label="Navigasi utama">
     <a href="#home" data-nav="home">Beranda</a>
     <a href="#articles" data-nav="articles">Artikel Saya</a>
@@ -1904,7 +1904,9 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
     prog(P, 2 * nb, 2 * nb + 1, 'batch skrining');
     for (const batch of chunk(toAdj.filter((s) => !P.screen[s.id]), 15)) {
       const items = batch.map((s) => ({ ...item(s), reviewer1: P.screenA[s.id], reviewer2: P.screenB[s.id] }));
-      const ans = await askJSON(svc, `You are the senior adjudicator for screening in a ${METHODS[P.method].label}. Two independent AI screening passes disagreed or were unsure. Read the title and abstract and both judgements, then decide ${allowUnsure ? 'include, exclude, or unsure (only when the full text is genuinely needed)' : 'include or exclude (no unsure)'} strictly against the criteria.\nQuestion: ${pr.question}\nInclusion: ${JSON.stringify(pr.inclusion || [])}\nExclusion: ${JSON.stringify(pr.exclusion || [])}\nReturn ONLY JSON [{"id": "...", "decision": ..., "code": one of ${JSON.stringify(SCREEN_CODES)}, "reason": max 20 words}].\nRECORDS:\n${JSON.stringify(items)}`, 'complex', (v) => (Array.isArray(v) ? null : 'not an array'));
+      const adjudicate = async (its) => { try { return await askJSON(svc, `You are the senior adjudicator for screening in a ${METHODS[P.method].label}. Two independent AI screening passes disagreed or were unsure. Read the title and abstract and both judgements, then decide ${allowUnsure ? 'include, exclude, or unsure (only when the full text is genuinely needed)' : 'include or exclude (no unsure)'} strictly against the criteria.\nQuestion: ${pr.question}\nInclusion: ${JSON.stringify(pr.inclusion || [])}\nExclusion: ${JSON.stringify(pr.exclusion || [])}\nReturn ONLY JSON [{"id": "...", "decision": ..., "code": one of ${JSON.stringify(SCREEN_CODES)}, "reason": max 20 words}].\nRECORDS:\n${JSON.stringify(its)}`, 'complex', (v) => (Array.isArray(v) ? null : 'not an array')); }
+        catch (e) { if (e && ['too_large', 'AI_INVALID_OUTPUT'].includes(e.code) && its.length > 1) { const h = Math.ceil(its.length / 2); return [...await adjudicate(its.slice(0, h)), ...await adjudicate(its.slice(h))]; } throw e; } };
+      const ans = await adjudicate(items);
       const by = new Map(ans.map((a) => [String(a.id), a]));
       for (const s of batch) { const a = norm(by.get(s.id)); P.screen[s.id] = a && (allowUnsure || a.dec !== 'unsure') ? { ...a, by: 'AI adjudicator (reviewers disagreed or unsure)' } : { dec: allowUnsure ? 'unsure' : 'exclude', code: 'OTHER', reason: allowUnsure ? 'undecided; carried to full-text assessment' : 'undecided after adjudication; excluded conservatively', by: 'rule' }; }
       await svc.save(P); upd();
@@ -5787,6 +5789,10 @@ ${ex}`;
     const tpm = body.match(/tokens per minute[^]*?Limit:?\s*(\d+)[^]*?Requested:?\s*(\d+)/i);
     if (tpm && +tpm[2] > +tpm[1]) return err('too_large', `${provider}: satu permintaan (${tpm[2]} token) melebihi batas ${tpm[1]} token/menit; dipecah lebih kecil otomatis.`, { tokenLimit: +tpm[1] });
     if (res.status === 401 || res.status === 403 || /API key not valid|API_KEY_INVALID|invalid api key|invalid_api_key|Invalid API Key/i.test(body)) return err('bad_key', provider === 'Gemini' ? 'Kunci Gemini ditolak Google (tidak valid atau sudah dihapus). Buat kunci baru di aistudio.google.com/apikey, salin utuh tanpa spasi, tempel lagi, lalu Simpan.' : `${provider}: kunci API ditolak. Buat kunci baru di situs penyedia, salin utuh, tempel lagi, lalu Simpan.`);
+    // v11.4: per-minute messages often contain the word "billing" (an upgrade link); the period named in the message decides
+    if (res.status === 429 && /per minute|per day|\b[TR]P[MD]\b/i.test(body)) { const w = body.match(/try again in ((?:\d+h)?(?:\d+m(?!s))?(?:[\d.]+(?:ms|s))?)/i), part = (u) => { const m = w && w[1].match(new RegExp('([\\d.]+)' + u + '(?![a-z])')); return m ? +m[1] : 0; }, ms = part('h') * 3600000 + part('m') * 60000 + part('s') * 1000 + part('ms');
+      if (/per day|\b[TR]PD\b/i.test(body)) return err('quota_exhausted', `${provider}: jatah harian model ini habis.`, { retryMs: ms ? ms + 2000 : 3600000 });
+      return err('rate_limited', `${provider}: batas per menit tercapai; menunggu ${Math.max(1, Math.ceil(ms / 1000)) || 30} detik.`, { retryMs: Math.min(Math.max(ms + 1000, 3000), 120000) }); }
     if (res.status === 402) return err('quota_exhausted', `${provider}: kunci ini belum punya saldo atau paket API berbayar di situs penyedia.`);
     if (/insufficient_quota|credit|billing|exceeded your current quota|per ?day|daily|PerDay|limit: ?0\b|free_tier.*limit|not available on the free tier/i.test(body)) return err('quota_exhausted', `${provider}: model ini tidak punya kuota (gratis) atau kuota hariannya habis.`);
     if (res.status === 429 || res.status === 529 || /overloaded|rate/i.test(body)) { const mm = body.match(/(?:retry|try again) in ([\d.]+)\s*(ms|s|m)\b/i); const ra = Number((res.headers && res.headers.get && res.headers.get('retry-after')) || 0) || (mm ? (+mm[1]) * (mm[2] === 'ms' ? 0.001 : mm[2] === 'm' ? 60 : 1) : 0); return err('rate_limited', `${provider}: batas per menit tercapai; menunggu ${ra ? Math.ceil(ra) + ' detik' : 'sebentar'}.`, { retryMs: ra ? Math.min(Math.ceil(ra * 1000) + 500, 300000) : 30000 }); }
