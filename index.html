@@ -150,7 +150,7 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
 </head>
 <body>
 <header class="top"><div class="wrap">
-  <a class="brand" href="#home">Autonomous Research <span>Studio</span><small>v10.3.1</small></a>
+  <a class="brand" href="#home">Autonomous Research <span>Studio</span><small>v10.4</small></a>
   <nav aria-label="Navigasi utama">
     <a href="#home" data-nav="home">Beranda</a>
     <a href="#articles" data-nav="articles">Artikel Saya</a>
@@ -6179,7 +6179,7 @@ ${ex}`;
   /** v9.8: recognises which service a pasted key belongs to, from the key's own format. */
   function detectKey(k) {
     k = String(k || '').trim().replace(/^["'`]+|["'`,;]+$/g, '');
-    if (/^AIza[0-9A-Za-z_\-]{30,45}$/.test(k)) return 'gemini';
+    if (/^AIza[0-9A-Za-z_\-]{30,45}$/.test(k) || /^AQ\.[0-9A-Za-z_.\-]{20,}$/.test(k)) return 'gemini'; // AQ. = Google's newer key format (2026)
     if (/^gsk_[0-9A-Za-z]{30,}$/.test(k)) return 'groq';
     if (/^sk-or-(v\d+-)?[0-9A-Za-z]{30,}$/.test(k)) return 'openrouter';
     if (/^sk-ant-[0-9A-Za-z_\-]{20,}$/.test(k)) return 'anthropic';
@@ -6589,7 +6589,7 @@ ${ex}`;
       <h1>Rigorous Research. Real Impact.</h1>
       <p class="lede">Every rigorous inquiry moves knowledge forward—no matter how small the step. Synthesize verified literature across seven global databases into publication-ready manuscripts.</p>
       <p style="font-size:12.5px;color:var(--mute);margin:-14px 0 20px;letter-spacing:.01em">Built by Faisal Mandala Siregar, S.Pd., M.Pd., AIFO-P</p>
-      ${!(A.providers.getCfg().pool || []).some((x) => x && x.apiKey) && !A.providers.insideClaude() ? `<div class="notice warn" style="margin-bottom:16px"><b>Belum ada kunci AI di alamat ini.</b> Studio butuh minimal satu kunci gratis untuk bekerja. <a class="btn sm" href="#settings" style="margin-left:8px">Isi kunci (2 menit)</a></div>` : ''}
+      ${!hasKey() ? `<div style="margin-bottom:16px">${keyPanel()}</div>` : ''}
       <form class="card" id="newp" autocomplete="off">
         <label class="f" for="topic">Ide / Topik Awal <small style="font-weight:400;color:var(--mute)">(tulis bebas dengan bahasa Anda sendiri — bukan judul final)</small></label>
         <textarea id="topic" rows="2" required minlength="10" placeholder="Contoh: saya mau teliti latihan fisik darat buat perenang muda supaya sprint makin kencang dan bahu tidak cedera"></textarea>
@@ -6679,7 +6679,43 @@ ${ex}`;
     for (const P of S.projects.values()) { if (P.status !== 'paused' || P.pauseReason !== 'usage_limit' || S.running.get(P.id) || P.elsewhere) continue;
       clearTimeout(S.auto.get(P.id)); S.auto.delete(P.id); const F = await full(P.id).catch(() => null); if (!F || F.status !== 'paused' || F.pauseReason !== 'usage_limit') continue;
       (F.events = F.events || []).push({ t: Date.now(), level: 'info', msg: `Dilanjutkan otomatis (${why}).` }); start(F); } }
-  A.resumeLimited = resumeLimited; A._busy = () => S.running.size > 0;
+  /** v10.4: projects stopped only because no AI key existed continue as soon as a working key is saved. */
+  const NEEDS_KEY = /kunci AI/i;
+  const hasKey = () => A.providers.insideClaude() || (A.providers.getCfg().pool || []).some((x) => x && x.apiKey);
+  async function resumeBlocked(why, onlyId) {
+    for (const P of [...S.projects.values()]) { if (P.status !== 'blocked' || (onlyId && P.id !== onlyId) || S.running.get(P.id) || P.elsewhere) continue;
+      const F = await full(P.id).catch(() => null); if (!F || F.status !== 'blocked' || !NEEDS_KEY.test(String(F.blocker || ''))) continue;
+      (F.events = F.events || []).push({ t: Date.now(), level: 'info', msg: `Dilanjutkan otomatis (${why}).` }); start(F); } }
+  function addKeys(pairs) { const cfg0 = A.providers.getCfg(); const pool = (cfg0.pool || []).filter((x) => x && x.provider && x.apiKey);
+    let added = 0; for (const [provider, apiKey] of pairs) if (!pool.some((x) => x.apiKey === apiKey)) { pool.push({ provider, apiKey, model: '' }); added++; }
+    // order: strong writers first (Gemini, Mistral, Claude/OpenAI), then fast screeners
+    const ORD = { gemini: 1, mistral: 2, anthropic: 3, openai: 4, cohere: 5, groq: 6, openrouter: 7 }; pool.sort((a, b) => (ORD[a.provider] || 9) - (ORD[b.provider] || 9));
+    A.providers.saveCfg({ ...cfg0, provider: pool[0] ? pool[0].provider : 'gemini', apiKey: pool[0] ? pool[0].apiKey : '', model: '', pool: pool.slice(0, 8) }); return added; }
+  /** Key box shown right where the work stopped: paste, test, save, continue. Rejected keys are never saved. */
+  function keyPanel() { return `<div class="card" style="margin-top:14px" id="keybox"><h2 style="font-size:20px;margin-top:0">Isi kunci AI, lalu artikel berjalan sendiri</h2>
+    <ol style="font-size:15px;line-height:1.7;margin:0 0 10px;padding-left:22px"><li>Buka <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google AI Studio</a>, tekan <b>Create API key</b>, lalu salin kuncinya (gratis).</li><li>Tempel di kotak ini. Pengujian, penyimpanan dan kelanjutan artikel berjalan otomatis.</li></ol>
+    <textarea id="kb-text" rows="2" autocomplete="off" spellcheck="false" aria-label="Tempel kunci AI" style="width:100%;font-family:monospace;font-size:14px" placeholder="Tempel kunci di sini"></textarea>
+    <div class="row" style="gap:8px;margin-top:8px;flex-wrap:wrap"><button class="btn" type="button" id="kb-go">Uji &amp; lanjutkan</button><label class="btn alt" style="cursor:pointer">Ambil dari file cadangan kunci<input type="file" id="kb-file" accept=".json,application/json" hidden></label></div>
+    <p style="font-size:13px;color:var(--mute);margin:8px 0 0">Sudah punya kunci di tablet? Di sana buka Pengaturan, tekan Unduh cadangan kunci, lalu ambil filenya di sini. Kunci hanya tersimpan di browser perangkat ini.</p>
+    <div id="kb-msg" role="status" style="font-size:14px;margin-top:8px"></div></div>`; }
+  async function useKeys(text, pairs) { if (S.kbBusy) return; const box = $('#keybox'), onlyId = location.hash.startsWith('#p-') && S.cur ? S.cur.id : null, say = (t, c = '') => { const m = $('#kb-msg'); if (m) m.innerHTML = `<span class="${c}">${esc(t)}</span>`; };
+    const found = pairs || [...new Set(String(text || '').split(/[\s,;]+/).map((t) => t.replace(/^["'`]+|["'`]+$/g, '')).filter((t) => t.length >= 20))].map((t) => [A.providers.detectKey(t), t]).filter(([pv]) => pv);
+    if (!found.length) { say('Kunci tidak dikenali. Pastikan tersalin utuh (kunci Gemini diawali AQ. atau AIza).', 's-failed'); return; }
+    S.kbBusy = true; $$('button', box).forEach((b) => { b.disabled = true; }); const good = [], bad = [];
+    try { for (const [provider, apiKey] of found) { const nm = ((A.providers.PRESETS[provider] || {}).name || provider).split(' (')[0]; say(`Menguji ${nm}…`);
+        try { const r = await A.providers.testKey({ provider, apiKey, model: '' }); if (r.writerOk || r.screener) good.push([provider, apiKey, r.writerOk]); else bad.push(`${nm}: ${r.live || 'belum bisa menjawab'}`); }
+        catch (e) { bad.push(`${nm}: ${e.message || e}`); } }
+      if (!good.length) { say(`Belum bisa dipakai, jadi tidak disimpan. ${bad.join(' · ')}`, 's-failed'); return; }
+      addKeys(good.map(([p, k]) => [p, k])); const t = $('#kb-text'); if (t) t.value = '';
+      say(`${good.length} kunci aktif${bad.length ? `, ${bad.length} ditolak` : ''}. ${good.some((g) => g[2]) ? 'Artikel dilanjutkan…' : 'Kunci ini baru bisa untuk penyaringan; tambahkan Gemini untuk menulis naskah.'}`, 's-done');
+      await resumeBlocked('kunci AI baru aktif', onlyId); resumeLimited('kunci AI baru aktif'); if (!onlyId && location.hash.replace('#', '') in { home: 1, '': 1 }) setTimeout(() => { if ($('#keybox')) $('#keybox').remove(); }, 2500); }
+    finally { S.kbBusy = false; $$('button', box).forEach((b) => { b.disabled = false; }); } }
+  app.addEventListener('click', (e) => { if (e.target.closest('#kb-go')) useKeys($('#kb-text').value); });
+  app.addEventListener('paste', (e) => { if (e.target.id === 'kb-text') setTimeout(() => useKeys(e.target.value), 50); });
+  app.addEventListener('change', async (e) => { if (e.target.id !== 'kb-file' || !e.target.files[0]) return;
+    try { const d = JSON.parse(await e.target.files[0].text()); if (!d.ars_keys || !Array.isArray(d.pool)) throw new Error('bukan file cadangan kunci ARS'); await useKeys('', d.pool.filter((x) => x && x.provider && x.apiKey).map((x) => [x.provider, x.apiKey])); }
+    catch (err) { const m = $('#kb-msg'); if (m) m.innerHTML = `<span class="s-failed">Gagal membaca cadangan: ${esc(err.message || err)}</span>`; } });
+  A.resumeLimited = (why) => { resumeBlocked(why); return resumeLimited(why); }; A._busy = () => S.running.size > 0;
   window.addEventListener('online', () => resumeLimited('koneksi internet kembali'));
   document.addEventListener('visibilitychange', () => { if (document.visibilityState !== 'visible') return;
     for (const P of S.projects.values()) if (P.status === 'paused' && P.pauseReason === 'usage_limit' && P.resumeAt && P.resumeAt <= Date.now() + 5000) { resumeLimited('tablet aktif kembali'); break; } });
@@ -6750,7 +6786,7 @@ ${ex}`;
       <h1 style="font-size:clamp(26px,3.6vw,40px)">${esc(titleOf(P))}</h1>
       <p class="lede">${P.finalTitle ? `<small style="color:var(--mute)">Judul akhir disusun dari hasil penelitian. Topik awal:</small> ` : ''}${esc(P.topic)}</p>
       <div class="row">${controls(P)}</div>
-      ${P.blocker ? (P.pauseReason === 'usage_limit' && P.status === 'paused' ? limitNotice(P) : `<div class="notice claret"><b>Perlu tindakan Anda.</b> ${esc(P.blocker)}</div>`) : ''}${P.error ? `<div class="notice claret">${esc(P.error)}</div>` : ''}
+      ${P.blocker ? (P.pauseReason === 'usage_limit' && P.status === 'paused' ? limitNotice(P) : P.status === 'blocked' && NEEDS_KEY.test(P.blocker) && !A.providers.insideClaude() ? keyPanel() : `<div class="notice claret"><b>Perlu tindakan Anda.</b> ${esc(P.blocker)}</div>`) : ''}${P.error ? `<div class="notice claret">${esc(P.error)}</div>` : ''}
     </div></section>
     <section class="band"><div class="wrap grid2">
       <aside class="card"><h2 style="font-size:19px">Alur kerja ${esc(m.short)}</h2>${methodProfileHTML(P)}<ol class="ledger">${A.stepsOf(P).map((k) => { const st = (P.steps && P.steps[k]) || { state: 'pending' }; const last = (st.diag || []).slice(-1)[0];
@@ -7409,7 +7445,7 @@ ${ex}`;
         <div id="quickkeys" style="padding:14px;border:2px dashed var(--line);border-radius:12px;margin-bottom:14px;background:#fff">
           <b style="font-size:16px">Cara tercepat: tempel semua kunci di sini sekaligus</b>
           <p style="font-size:13px;color:var(--mute);margin:4px 0 8px">Tempel satu atau beberapa kunci (boleh dicampur, dipisah baris/spasi). Studio mengenali sendiri kunci Gemini, Groq, OpenRouter, Mistral, Cohere, OpenAI dan Claude, mengisi slot, menyimpan, lalu langsung menguji. Kunci hanya tersimpan di browser tablet ini.</p>
-          <textarea id="qk-text" rows="3" style="width:100%;font-family:monospace;font-size:13px" placeholder="AIza...   gsk_...   sk-or-v1-...   (kunci Mistral / Cohere juga bisa)"></textarea>
+          <textarea id="qk-text" rows="3" style="width:100%;font-family:monospace;font-size:13px" placeholder="AQ...   AIza...   gsk_...   sk-or-v1-...   (kunci Mistral / Cohere juga bisa)"></textarea>
           <div class="row" style="margin-top:8px;gap:8px;flex-wrap:wrap"><button class="btn" type="button" id="qk-go">Kenali, isi &amp; uji otomatis</button>
             <button class="btn alt" type="button" id="qk-bak">Unduh cadangan kunci</button><label class="btn alt" style="cursor:pointer">Pulihkan dari cadangan<input type="file" id="qk-res" accept=".json,application/json" hidden></label></div>
           <div id="qk-msg" style="font-size:14px;margin-top:8px"></div>
@@ -7452,11 +7488,7 @@ ${ex}`;
     });
     // v9.8 quick keys
     document.querySelectorAll('input[id^="p-key-"]').forEach((el) => { el.addEventListener('focus', () => { el.type = 'text'; }); el.addEventListener('blur', () => { el.type = 'password'; }); });
-    const mergeKeys = (pairs) => { const cfg0 = A.providers.getCfg(); const pool = (cfg0.pool || []).filter((x) => x && x.provider && x.apiKey);
-      let added = 0; for (const [provider, apiKey] of pairs) if (!pool.some((x) => x.apiKey === apiKey)) { pool.push({ provider, apiKey, model: '' }); added++; }
-      // order: strong writers first (Gemini, Mistral, Claude/OpenAI), then fast screeners
-      const ORD = { gemini: 1, mistral: 2, anthropic: 3, openai: 4, cohere: 5, groq: 6, openrouter: 7 }; pool.sort((a, b) => (ORD[a.provider] || 9) - (ORD[b.provider] || 9));
-      A.providers.saveCfg({ ...cfg0, provider: pool[0] ? pool[0].provider : 'gemini', apiKey: pool[0] ? pool[0].apiKey : '', model: '', pool: pool.slice(0, 8) }); return added; };
+    const mergeKeys = addKeys;
     $('#qk-go').addEventListener('click', () => { const toks = String($('#qk-text').value || '').split(/[\s,;]+/).map((t) => t.trim().replace(/^["'`]+|["'`,;]+$/g, '')).filter((t) => t.length >= 20);
       const found = [], unknown = []; for (const t of toks) { const pv = A.providers.detectKey(t); if (pv) found.push([pv, t]); else unknown.push(t.slice(0, 6) + '…'); }
       if (!found.length) { $('#qk-msg').innerHTML = `<span class="s-failed">Tidak ada kunci yang dikenali.${unknown.length ? ' (tidak dikenal: ' + esc(unknown.join(', ')) + ')' : ''} Pastikan menyalin kunci utuh.</span>`; return; }
@@ -7479,7 +7511,7 @@ ${ex}`;
           if (r.ownMissing) { it.model = ''; fixed = true; }
           const live = r.writerOk ? 'Siap dipakai ✓' : r.screener ? 'Bisa untuk penyaringan; penulisan naskah memakai kunci lain' : `Belum bisa menjawab: ${r.live}`;
           rows2.push([nm, `${live} · menulis: ${r.writerOk ? r.writer.model : '—'} · menyaring: ${r.screener ? r.screener.model : '—'}${(r.skipped || []).length ? ` · dilewati otomatis: ${r.skipped.slice(0, 3).join('; ')}` : ''}${r.ownMissing ? ` · model "${r.ownMissing}" tidak ada lagi di akun ini, diganti otomatis` : ''}${r.listNote ? ` · ${r.listNote}, memakai model yang Anda tulis` : ''}`, r.writerOk ? 's-done' : r.screener ? 's-waiting' : 's-failed']); }
-        catch (err) { const hint = it.provider === 'gemini' && !/^AIza/.test(String(it.apiKey || '').trim()) ? ' Catatan: kunci Gemini yang benar biasanya diawali "AIza"; pastikan yang disalin adalah API key, bukan kode lain.' : ''; rows2.push([nm, (A.providers.insideClaude() ? 'Koneksi ke luar diblokir di dalam claude.ai — kunci ini dipakai saat web dibuka di Chrome. ' : '') + (err.message || err) + hint + ((cfg2.pool || []).length > 1 ? ' Kunci lain tetap dipakai sehingga pekerjaan tidak berhenti.' : ''), 's-failed']); } }
+        catch (err) { const hint = it.provider === 'gemini' && !/^(AIza|AQ\.)/.test(String(it.apiKey || '').trim()) ? ' Catatan: kunci Gemini yang benar biasanya diawali "AQ." atau "AIza"; pastikan yang disalin adalah API key, bukan kode lain.' : ''; rows2.push([nm, (A.providers.insideClaude() ? 'Koneksi ke luar diblokir di dalam claude.ai — kunci ini dipakai saat web dibuka di Chrome. ' : '') + (err.message || err) + hint + ((cfg2.pool || []).length > 1 ? ' Kunci lain tetap dipakai sehingga pekerjaan tidak berhenti.' : ''), 's-failed']); } }
       if (fixed) { A.providers.saveCfg(cfg2); (cfg2.pool || []).forEach((it, i) => { const el = $(`#p-mod-${i}`); if (el && !it.model) el.value = ''; }); }
       box.innerHTML = `<table class="stack"><thead><tr><th>Mesin</th><th>Hasil uji</th></tr></thead><tbody>${rows2.map(([a, b, c]) => `<tr><td><b>${esc(a)}</b></td><td class="${c}">${esc(b)}</td></tr>`).join('')}</tbody></table>`; });
   }
