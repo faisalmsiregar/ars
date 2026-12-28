@@ -150,7 +150,7 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
 </head>
 <body>
 <header class="top"><div class="wrap">
-  <a class="brand" href="#home">Autonomous Research <span>Studio</span><small>v11.1</small></a>
+  <a class="brand" href="#home">Autonomous Research <span>Studio</span><small>v11.2</small></a>
   <nav aria-label="Navigasi utama">
     <a href="#home" data-nav="home">Beranda</a>
     <a href="#articles" data-nav="articles">Artikel Saya</a>
@@ -5798,7 +5798,7 @@ ${ex}`;
      (a stalled connection on a tablet would otherwise hang the run forever), and Retry-After from the provider is honoured. */
   const GAP = { gemini: 4500, groq: 6200, openrouter: 3500, openai: 300, anthropic: 300, mistral: 1300, cohere: 6500, pollinations: 46000 }; const lastCall = new Map();
   async function pace(it) { const k = keyOf(it), wait = (lastCall.get(k) || 0) + (GAP[it.provider] || 0) - Date.now(); if (wait > 0) await new Promise((r) => setTimeout(r, wait)); lastCall.set(k, Date.now()); }
-  async function aiFetch(url, init, o) { const ac = new AbortController(), ms = (o && o.timeoutMs) || (o && o.tier === 'complex' ? 240000 : 120000), t = setTimeout(() => ac.abort(), ms);
+  async function aiFetch(url, init, o) { const ac = new AbortController(), ms = (o && o.timeoutMs) || (o && o.tier === 'complex' ? 240000 : o && o.json ? 45000 : 120000), t = setTimeout(() => ac.abort(), ms);
     try { return await fetch(url, { ...init, signal: ac.signal }); }
     catch (e) { if (ac.signal.aborted) throw err('timeout', `tidak ada jawaban dalam ${Math.round(ms / 1000)} detik`); throw e; } finally { clearTimeout(t); } }
   async function callOne(it, model, prompt, o) {
@@ -5853,10 +5853,16 @@ ${ex}`;
   function persistHealth() { try { const o = {}; for (const [k, v] of health) if (v.code === 'quota_exhausted' && v.until > Date.now() && v.until !== Infinity) o[k] = v; localStorage.setItem(HKEY, JSON.stringify(o)); } catch (e) { /* ignore */ } }
   function markDown(it, e) {
     const k = keyOf(it), now = Date.now(), c = e && e.code;
-    const until = c === 'bad_key' ? Infinity : c === 'quota_exhausted' ? now + Math.min((e && e.retryMs) || 3600000, 3600000) : c === 'rate_limited' ? now + ((e && e.retryMs) || 60000) : c === 'too_large' ? now + 600000 : c === 'timeout' ? now + 30000 : c === 'network_blocked' ? Infinity : c === 'model_missing' ? now + 12 * 3600000 : now + 20000;
+    const until = c === 'bad_key' ? Infinity : c === 'quota_exhausted' ? now + Math.min((e && e.retryMs) || 3600000, 3600000) : c === 'rate_limited' ? now + ((e && e.retryMs) || 60000) : c === 'too_large' ? now + 600000 : c === 'timeout' ? now + 75000 : c === 'network_blocked' ? Infinity : c === 'model_missing' ? now + 12 * 3600000 : now + 20000;
     health.set(KEYWIDE.includes(c) || it.provider === 'claude_artifact' ? k : `${k}|${it._model || ''}`, { until, why: (e && e.message) || String(e), code: c, back: c === 'quota_exhausted' && e.retryMs > 3600000 ? now + e.retryMs : until });
     persistHealth();
   }
+  /* v11.2: real speed per model is remembered. For bulk work the engines that answer quickly go first, a model that has just
+     hung goes last; for writing, quality order is kept and only repeated hanging moves a model back within its grade. */
+  const SKEY = 'ars_speed_v1'; let speed = {}; try { speed = JSON.parse(localStorage.getItem(SKEY) || '{}') || {}; } catch (e) { speed = {}; }
+  const spKey = (it, model) => `${it.provider}|${model}`;
+  function noteSpeed(it, model, ms) { const k = spKey(it, model), x = speed[k] || { ms: 0, slow: 0, t: 0 }; if (ms == null) x.slow = (x.slow || 0) + 1; else { x.ms = x.ms ? Math.round(x.ms * 0.6 + ms * 0.4) : ms; x.slow = 0; } x.t = Date.now(); speed[k] = x; try { localStorage.setItem(SKEY, JSON.stringify(speed)); } catch (e) { /* ignore */ } }
+  function speedRank(c, tier) { const x = speed[spKey(c.it, c.model)]; if (!x || Date.now() - x.t > 6 * 3600000) return tier === 'complex' ? 0 : 25000; if (x.slow) return tier === 'complex' ? (x.slow > 1 ? x.slow : 0) : 100000 * x.slow; return tier === 'complex' ? 0 : x.ms; }
   /** The single entry point. Tries the best healthy model for the tier, fails over instantly, never silently downgrades writing. */
   async function askAI(prompt, o = {}) {
     const cfg = getCfg(); const tier = o.tier || 'default'; const list = candidates(cfg);
@@ -5870,17 +5876,19 @@ ${ex}`;
         let ms; try { ms = it.provider === 'claude_artifact' ? [{ model: 'claude', grade: 'A' }] : (await pickModel(it, tier, { all: true })).filter((x) => !isDown(it, x.model)); } catch (e) { ms = []; }
         let n = 0; for (const pm of ms) { if (tier === 'complex' && pm.grade === 'C') { weakOnly = true; continue; } strongSeen = true; if (n++ < 14) ready.push({ it, ...pm }); } }
       if (cfg.smartRouting !== false) ready.sort((a, b) => (tier === 'quick' ? 0 : RANK[b.grade] - RANK[a.grade]));
+      if (cfg.smartRouting !== false) ready.sort((a, b) => (tier === 'complex' ? RANK[b.grade] - RANK[a.grade] : (a.grade === 'C') - (b.grade === 'C')) || speedRank(a, tier) - speedRank(b, tier));
       ready.sort((a, b) => (a.it.keyless ? 1 : 0) - (b.it.keyless ? 1 : 0)); // keyed engines first, keyless only as the last net
       for (const c of ready) {
         if (isDown(c.it, c.model)) continue;
         try { const t0 = Date.now(); const txt = await callOne(c.it, c.model, prompt, o);
           lastActiveProvider = `${pname(c.it.provider).split(' (')[0]} · ${c.model}`;
-          usage.push({ t: Date.now(), provider: c.it.provider, model: c.model, grade: c.grade, tier, ms: Date.now() - t0 }); if (usage.length > 500) usage.shift();
+          usage.push({ t: Date.now(), provider: c.it.provider, model: c.model, grade: c.grade, tier, ms: Date.now() - t0 }); noteSpeed(c.it, c.model, Date.now() - t0); if (usage.length > 500) usage.shift();
           return txt; }
         catch (e) { let ee = e;
           if (e instanceof TypeError || /Failed to fetch|NetworkError|Load failed/i.test(String(e && e.message))) ee = err(insideClaude() && c.it.provider !== 'claude_artifact' ? 'network_blocked' : 'network', insideClaude() && c.it.provider !== 'claude_artifact' ? `${c.it.provider}: koneksi ke luar diblokir di dalam claude.ai (gunakan versi mandiri di Chrome).` : `${c.it.provider}: koneksi gagal.`);
           if (ee.code === 'model_missing') { try { await listModels(c.it, true); } catch (x) { /* ignore */ } }
           if (ee.code === 'too_large') { tooLarge = ee; continue; } // the model is fine; this request is too big for it
+          if (ee.code === 'timeout') noteSpeed(c.it, c.model, null);
           markDown({ ...c.it, _model: c.model }, ee); lastErr = ee; }
       }
       if (tooLarge) throw tooLarge; // every engine that answered said "too big": the caller splits the work and asks again
