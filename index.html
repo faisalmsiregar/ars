@@ -150,7 +150,7 @@ footer{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
 <script>
 /* v13.1: every connection has a time limit that covers the WHOLE answer. A limit that ends at the first byte leaves the run waiting
    forever when a server starts answering and then goes silent. ARS_NET.t is the last sign of life; the watchdog reads it. */
-window.ARS_NET = { t: Date.now(), limit: 180000 };
+window.ARS_NET = { t: Date.now(), limit: 250000 };
 (() => { const raw = window.fetch.bind(window);
   window.fetch = async (u, init = {}) => { const url = String((u && u.url) || u); if (!/^https:/.test(url) || url.startsWith(location.origin)) return raw(u, init);
     const ac = new AbortController(), out = init.signal; let late = false; const stop = () => ac.abort(); if (out) { if (out.aborted) ac.abort(); else out.addEventListener('abort', stop); }
@@ -164,7 +164,7 @@ window.ARS_NET = { t: Date.now(), limit: 180000 };
 </head>
 <body>
 <header class="top"><div class="wrap">
-  <a class="brand" href="#home">Autonomous Research <span>Studio</span><small>v13.1</small></a>
+  <a class="brand" href="#home">Autonomous Research <span>Studio</span><small>v13.2</small></a>
   <nav aria-label="Navigasi utama">
     <a href="#home" data-nav="home">Beranda</a>
     <a href="#articles" data-nav="articles">Artikel Saya</a>
@@ -1677,7 +1677,7 @@ window.ARS_NET = { t: Date.now(), limit: 180000 };
           if (isLimit(e, d)) { S.limits = (S.limits || 0) + 1;
             if (S.limits >= 2 || (d.wait && d.wait > 60000)) { S.active = (S.active || 0) + (Date.now() - (S.runStart || Date.now())); S.runStart = null; S.state = 'paused'; S.limits = 0; P.status = 'paused'; P.pauseReason = 'usage_limit'; P.error = null;
               P.resumeHint = Date.now() + Math.max(60000, d.wait || 0);
-              P.blocker = `Semua mesin AI (termasuk cadangan tanpa kunci) sedang dibatasi. Pekerjaan yang selesai tersimpan; studio melanjutkan sendiri sekitar pukul ${new Date(P.resumeHint).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })} atau segera setelah Anda menambah kunci di Pengaturan.`; P.pausedAt = Date.now();
+              P.blocker = /OpenAlex/.test(d.msg) ? `${d.msg} Pekerjaan tersimpan dan dilanjutkan sendiri.` : `Semua mesin AI (termasuk cadangan tanpa kunci) sedang dibatasi. Pekerjaan yang selesai tersimpan; studio melanjutkan sendiri sekitar pukul ${new Date(P.resumeHint).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })} atau segera setelah Anda menambah kunci di Pengaturan.`; P.pausedAt = Date.now();
               log(P, P.blocker, 'warn'); await svc.save(P); upd(); return 'paused'; }
             a--; upd(); await sleep(Math.min(60000, d.wait || 30000)); continue; }
           if (d.user) { S.active = (S.active || 0) + (Date.now() - (S.runStart || Date.now())); S.runStart = null; S.state = 'blocked'; P.status = 'blocked'; P.blocker = d.msg; await svc.save(P); upd(); return 'blocked'; }
@@ -2904,8 +2904,8 @@ ABSTRACT DRAFT SECTIONS: ${ms.sections.map((x) => x.h).join(', ')}`, 'complex', 
     for (const c of chunk(refs, 25)) {
       let r; try { r = await svc.oa.resolve({ references: c.map((x) => x.doi || `${(x.authors[0] || {}).family || ''} (${x.year || ''}) ${x.title}`) }); } catch (e) { const d = classify(e); if (d.user) throw e; c.forEach((ref) => { ref.integrity = { status: 'Unverified', checks: { match: 'lookup failed: ' + d.msg } }; }); continue; }
       (r.results || []).forEach((m, i) => { const ref = c[i]; if (!ref) return; res.checked++;
-        const g = refIntegrity(ref, m); ref.integrity = { ...g, source: res.source, date: res.date };
-        if (g.doi_found) { ref.doi = g.doi_found; ref.doi_source = 'OpenAlex record matched on title, year and first author'; }
+        const g = refIntegrity(ref, m); ref.integrity = { ...g, source: m && m.source ? m.source : res.source, date: res.date }; if (m && m.source) res.crossref = (res.crossref || 0) + 1;
+        if (g.doi_found) { ref.doi = g.doi_found; ref.doi_source = `${m.source || 'OpenAlex'} record matched on title, year and first author`; }
         ref.verified = g.status === 'Verified DOI' || g.status === 'Verified metadata without DOI';
         if (ref.verified) res.verified++; else res.problems.push(`${ref.label || ref.title} — ${g.status}`); });
     }
@@ -6070,7 +6070,11 @@ ${ex}`;
     if (p.raw_filter) f.push(p.raw_filter);
     return f.join(',');
   }
+  /* v13.2: when the free daily budget of OpenAlex is spent it answers "retry after 29,800 seconds". Obeying that inside a step froze the run for
+     hours without a word. Waits over 30 s are never slept through: the limit is remembered and the caller uses another source or pauses openly. */
+  const oaRest = { until: 0 }; const _crossrefFetch = (u) => fetch(u);
   async function oaFetch(url, tries = 5) {
+    if (oaRest.until > Date.now() && /[?&](search|filter)=/.test(url)) return new Response('{}', { status: 429, headers: { 'Retry-After': String(Math.ceil((oaRest.until - Date.now()) / 1000)) } });
     const sep = url.includes('?') ? '&' : '?';
     const em = (getCfg().email || '').trim(); const fullUrl = url.includes('mailto=') || !/@/.test(em) ? url : `${url}${sep}mailto=${encodeURIComponent(em)}`;
     for (let i = 0; i < tries; i++) {
@@ -6078,6 +6082,7 @@ ${ex}`;
       if (res.ok) return res;
       if (res.status === 429 || res.status >= 500) {
         const ra = Number(res.headers.get('Retry-After')) || 0;
+        if (ra > 30) { if (/[?&](search|filter)=/.test(url)) oaRest.until = Date.now() + Math.min(ra, 86400) * 1000; return res; }
         const wait = Math.max(ra * 1000, 1500 * Math.pow(2, i) + Math.floor(Math.random() * 600));
         if (i < tries - 1) { await _sleep(wait); continue; }
       }
@@ -6085,6 +6090,13 @@ ${ex}`;
     }
   }
 
+  /** Second source for checking references: Crossref, by DOI or by the closest title among five candidates. */
+  async function crossrefResolve(ref, isDoi) { try { const txt = String(ref || '').trim(), r = await _crossrefFetch(isDoi ? `https://api.crossref.org/works/${encodeURIComponent(txt)}` : `https://api.crossref.org/works?rows=5&query.bibliographic=${encodeURIComponent(txt.slice(0, 250))}`);
+      if (!r.ok) return { work: null, match: r.status === 404 ? 'none' : 'error', source: 'Crossref' };
+      const m = (await r.json()).message, want = A.normTitle(txt.replace(/^.{0,60}?\(\d{0,4}\)\s*/, '')), sim = (x) => A.dice(A.normTitle((x.title || [])[0] || ''), want), x = isDoi ? m : (m.items || []).sort((a, b) => sim(b) - sim(a))[0];
+      if (!x || (!isDoi && sim(x) < 0.6)) return { work: null, match: 'none', source: 'Crossref' }; const dp = (((x.issued || {})['date-parts'] || [])[0] || [])[0] || null;
+      return { match: isDoi ? 'doi' : 'search', source: 'Crossref', work: { id: null, doi: x.DOI || null, title: String((x.title || [])[0] || '').replace(/<[^>]+>/g, ''), year: dp, authors: (x.author || []).map((a) => [a.given, a.family].filter(Boolean).join(' ') || a.name).filter(Boolean), venue: (x['container-title'] || [])[0] || null, volume: x.volume || null, issue: x.issue || null, pages: x.page || null } }; }
+    catch (e) { return { work: null, match: 'error', source: 'Crossref' }; } }
   const oa = {
     async search(p = {}) {
       const qs = new URLSearchParams();
@@ -6098,6 +6110,7 @@ ${ex}`;
       if (p.preview_sample === 'random') { qs.set('sample', String(p.preview_limit || 25)); qs.set('seed', '42'); }
       const url = `https://api.openalex.org/works?${qs.toString()}`;
       const res = await oaFetch(url);
+      if (res.status === 429 && oaRest.until > Date.now()) throw new A.StepError('usage_limit', `Jatah pencarian gratis OpenAlex hari ini habis; pulih sekitar pukul ${new Date(oaRest.until).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}.`, { retryable: true, wait: oaRest.until - Date.now() });
       if (!res.ok) throw new A.StepError('OA_ERROR', `OpenAlex error (${res.status})`, { retryable: res.status >= 500 || res.status === 429 });
       const d = await res.json();
       const total = (d.meta || {}).count || 0;
@@ -6153,7 +6166,7 @@ ${ex}`;
             ? `https://api.openalex.org/works/https://doi.org/${encodeURIComponent(ref.trim())}`
             : `https://api.openalex.org/works?search=${encodeURIComponent(String(ref || '').slice(0, 200))}&per-page=1`;
           const res = await oaFetch(url);
-          if (!res.ok) { results.push({ work: null, match: 'none' }); continue; }
+          if (!res.ok) { results.push(await crossrefResolve(ref, isDoi)); continue; }
           const d = await res.json();
           const w = isDoi ? d : (d.results || [])[0];
           results.push(w ? { work: mapOAWork(w), match: isDoi ? 'doi' : 'search' } : { work: null, match: 'none' });
@@ -6399,9 +6412,11 @@ ${ex}`;
     const list = [...new Set(dois.map(bare).filter((d) => /^10\.\S+\/\S+$/.test(d) && !/[|,&#]/.test(d)))], out = { checked: 0, no_doi: dois.length - list.length, failed: 0, retracted: new Map(), source: 'OpenAlex is_retracted', date: new Date().toISOString().slice(0, 10) };
     for (let i = 0; i < list.length; i += 40) { const part = list.slice(i, i + 40); let ok = false;
       for (let t = 0; t < 3 && !ok; t++) { try { const r = await fetch(`https://api.openalex.org/works?filter=is_retracted:true,doi:${part.map(encodeURIComponent).join('|')}&select=doi,title,is_retracted&per-page=50`);
-          if (r.ok) { for (const w of (await r.json()).results || []) if (w.is_retracted) out.retracted.set(bare(w.doi), w.title || ''); ok = true; } else if (r.status !== 429 && r.status < 500) break; } catch (e) { /* network */ }
+          if (r.ok) { for (const w of (await r.json()).results || []) if (w.is_retracted) out.retracted.set(bare(w.doi), w.title || ''); ok = true; } else if ((r.status !== 429 && r.status < 500) || +(r.headers.get('Retry-After') || 0) > 30) break; } catch (e) { /* network */ }
         if (!ok && t < 2) await new Promise((r) => setTimeout(r, 1500 * (t + 1))); }
-      if (ok) out.checked += part.length; else out.failed += part.length; }
+      if (ok) { out.checked += part.length; continue; }
+      for (const d of part) { try { const r = await fetch(`https://api.crossref.org/works/${encodeURIComponent(d)}`); if (!r.ok) { out.failed++; continue; } const w = (await r.json()).message || {}; if ((w['updated-by'] || []).some((u) => /retraction|removal|withdrawal/i.test(u.type || ''))) out.retracted.set(d, (w.title || [])[0] || ''); out.checked++; out.via = (out.via || 0) + 1; } catch (e) { out.failed++; } } }
+    if (out.via) out.source = out.via === out.checked ? 'Crossref (Retraction Watch data)' : 'OpenAlex is_retracted and Crossref (Retraction Watch data)';
     return out; };
 
   // ---------------------------------------------------------------- 2 cited sentence against its source
