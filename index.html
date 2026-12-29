@@ -164,7 +164,7 @@ window.ARS_NET = { t: Date.now(), limit: 250000 };
 </head>
 <body>
 <header class="top"><div class="wrap">
-  <a class="brand" href="#home">Autonomous Research <span>Studio</span><small>v14.1</small></a>
+  <a class="brand" href="#home">Autonomous Research <span>Studio</span><small>v14.2</small></a>
   <nav aria-label="Navigasi utama">
     <a href="#home" data-nav="home">Beranda</a>
     <a href="#articles" data-nav="articles">Artikel Saya</a>
@@ -3808,6 +3808,9 @@ RECORDS: ${JSON.stringify(items)}`;
     return String(t || '').split(/(\[@[^\]]+\]|https?:\/\/\S+|10\.\d{4,}\/\S+)/).map((part, i) => (i % 2 ? part : part
       .replace(/(?<![\w.,])(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+\.\d+)(?!\w)(?!\.\d)/g, (m) => m.replace(/[.,]/g, (c) => (c === ',' ? '.' : ','))))).join(''); // one pass: 1,266.5 → 1.266,5; 0.72 → 0,72
   }
+  /** A translator who already writes 4,1 and 35.220 is right, not wrong: the text is put back in source notation before the comparison and converted once at the end. */
+  A.sourceNotation = (src, tgt, from, to) => { if (to !== 'id' || from !== 'en' || typeof tgt !== 'string') return tgt; const n1 = nums(src, from); if (same(n1, nums(tgt, from)) || !same(n1, nums(tgt, to))) return tgt;
+    return tgt.split(/(\[@[^\]]+\]|https?:\/\/\S+|10\.\d{4,}\/\S+)/).map((part, i) => (i % 2 ? part : part.replace(/(?<![\w.,])\d+(?:[.,]\d+)+(?!\w)/g, (m) => m.replace(/[.,]/g, (c) => (c === ',' ? '.' : ','))))).join(''); };
   function checkUnit(src, tgt, from, to, kind, tgtNot = from) { // during translation the target keeps the source notation; after conversion it uses its own
     const probs = [];
     if (!tgt || !String(tgt).trim()) return ['empty translation'];
@@ -3891,11 +3894,11 @@ ${JSON.stringify(pairs.map((u) => ({ k: u.k, source: u.text, translation: u.out 
     // 1. translation with deterministic checks; a failing unit is retried with the exact reason (bounded)
     for (let round = 0; round < 3 && todo().length; round++) {
       for (const b of batches(todo())) {
-        A.prog(P, Object.keys(W.out).length, total, 'unit naskah diterjemahkan'); upd && upd();
+        if (svc.stopped && svc.stopped()) throw new A.StepError('PAUSED', 'Dijeda oleh peneliti.', { user: true }); A.prog(P, Object.keys(W.out).length, total, 'unit naskah diterjemahkan'); upd && upd();
         b.forEach((u) => (u.fix = W.issues[u.k] ? W.issues[u.k].join('; ') : null));
         let v; try { v = A.parseJSON(await svc.ai.ask(prompt(P, b, from, to), { tier: 'complex' })); } catch (e) { if (e && e.code && A.classify(e).user) throw e; v = []; }
         const by = new Map((Array.isArray(v) ? v : []).map((x) => [String(x && x.k), x && x.text]));
-        for (const u of b) { let t = by.get(u.k); if (u.kind === 'tab' && t && typeof t === 'object') t = JSON.stringify(t);
+        for (const u of b) { let t = by.get(u.k); if (u.kind === 'tab' && t && typeof t === 'object') t = JSON.stringify(t); if (u.kind !== 'tab') t = A.sourceNotation(u.text, t, from, to);
           const pr = t == null ? ['unit missing from the answer'] : check(u, t, from, to);
           if (pr.length) W.issues[u.k] = pr; else { W.out[u.k] = t; delete W.issues[u.k]; } }
         await svc.save(P);
@@ -3907,7 +3910,7 @@ ${JSON.stringify(pairs.map((u) => ({ k: u.k, source: u.text, translation: u.out 
     // 2. independent fidelity review; flagged units are re-translated once with the reviewer's issue and re-checked
     const prose = U.filter((u) => u.kind !== 'tab' && !(u.k in W.reviewed));
     for (const b of chunk(prose, 12)) {
-      A.prog(P, U.length + Object.keys(W.reviewed).length, total, 'unit diperiksa silang'); upd && upd();
+      if (svc.stopped && svc.stopped()) throw new A.StepError('PAUSED', 'Dijeda oleh peneliti.', { user: true }); A.prog(P, U.length + Object.keys(W.reviewed).length, total, 'unit diperiksa silang'); upd && upd();
       let v; try { v = A.parseJSON(await svc.ai.ask(reviewPrompt(P, b.map((u) => ({ ...u, out: W.out[u.k] })), from, to), { tier: 'default' })); } catch (e) { if (e && e.code && A.classify(e).user) throw e; v = null; }
       const by = new Map((Array.isArray(v) ? v : []).map((x) => [String(x && x.k), x]));
       for (const u of b) { const r = by.get(u.k); W.reviewed[u.k] = r ? (r.ok === false ? { ok: false, issue: String(r.issue || 'not specified').slice(0, 300) } : { ok: true }) : { ok: null }; }
@@ -3916,7 +3919,7 @@ ${JSON.stringify(pairs.map((u) => ({ k: u.k, source: u.text, translation: u.out 
         flagged.forEach((u) => (u.fix = 'independent reviewer: ' + W.reviewed[u.k].issue));
         let v2; try { v2 = A.parseJSON(await svc.ai.ask(prompt(P, flagged, from, to), { tier: 'complex' })); } catch (e) { if (e && e.code && A.classify(e).user) throw e; v2 = []; }
         const by2 = new Map((Array.isArray(v2) ? v2 : []).map((x) => [String(x && x.k), x && x.text]));
-        for (const u of flagged) { const t = by2.get(u.k); if (t != null && !check(u, t, from, to).length) { W.out[u.k] = t; W.reviewed[u.k] = { ok: true, revised: true, issue: W.reviewed[u.k].issue }; } }
+        for (const u of flagged) { const t = u.kind === 'tab' ? by2.get(u.k) : A.sourceNotation(u.text, by2.get(u.k), from, to); if (t != null && !check(u, t, from, to).length) { W.out[u.k] = t; W.reviewed[u.k] = { ok: true, revised: true, issue: W.reviewed[u.k].issue }; } }
       }
       await svc.save(P);
     }
@@ -6767,7 +6770,7 @@ RULES: keys only from STUDIES. A study may support a claim only about the people
     I().xlog(P, 'audit', { action: 'discussion, conclusions and abstract revised once against the internal review', passages_revised: n, points: pts.length }); await svc.save(P); return n; };
   W14.write = async (P, svc, name, role, words, ms) => { if (role === 'methods') return W14.methods(P); await W14.plan(P, svc); P.contribution = W14.contribution(P); P._ex14 = A.exhibitList(P); const store = (ms.parts14 = ms.parts14 || {}), parts = W14.parts(P, name, role, words, ms), out = [];
     const allow = new Set(I().included(P).map((s) => s.id).concat((I().methodsFactsOf(P).method_references || []).map((r) => r.key)));
-    for (let i = 0; i < parts.length; i++) { const q = parts[i], key = `${name}:${i}`; if (q.fixed) { out.push((q.fixedHead ? `### ${q.fixedHead}\n\n` : '') + q.fixed); continue; }
+    for (let i = 0; i < parts.length; i++) { if (svc.stopped && svc.stopped()) throw new A._int.StepError('PAUSED', 'Dijeda oleh peneliti.', { user: true }); const q = parts[i], key = `${name}:${i}`; if (q.fixed) { out.push((q.fixedHead ? `### ${q.fixedHead}\n\n` : '') + q.fixed); continue; }
       let t = store[key]; if (!t) { const prior = ms.sections.filter((s) => s.role !== 'methods').flatMap((s) => s.blocks.filter((b) => b.t === 'p').map((b) => b.text)).concat(out).join('\n'), pr = q.prompt();
         t = W14.tidy(await svc.ai.ask(pr, { tier: 'complex' }), name); if (q.head) t = t.replace(/^\s*#{1,4}[^\n]*\n+/, ''); t = t.replace(/\[(@[^\]]+)\]/g, (m, g) => { const ks = g.split(/[;,]\s*/).map((z) => z.trim().replace(/^@/, '')).filter((z) => allow.has(z)); return ks.length ? `[${ks.map((z) => '@' + z).join('; ')}]` : ''; });
         const fixKeys = (y) => y.replace(/\[(@[^\]]+)\]/g, (m, g) => { const ks = g.split(/[;,]\s*/).map((v) => v.trim().replace(/^@/, '')).filter((v) => allow.has(v)); return ks.length ? `[${ks.map((v) => '@' + v).join('; ')}]` : ''; });
