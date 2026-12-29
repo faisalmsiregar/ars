@@ -164,7 +164,7 @@ window.ARS_NET = { t: Date.now(), limit: 250000 };
 </head>
 <body>
 <header class="top"><div class="wrap">
-  <a class="brand" href="#home">Autonomous Research <span>Studio</span><small>v13.2</small></a>
+  <a class="brand" href="#home">Autonomous Research <span>Studio</span><small>v13.3</small></a>
   <nav aria-label="Navigasi utama">
     <a href="#home" data-nav="home">Beranda</a>
     <a href="#articles" data-nav="articles">Artikel Saya</a>
@@ -2212,6 +2212,10 @@ window.ARS_NET = { t: Date.now(), limit: 250000 };
   /** Selection flow counts from the stored process records (v1.2). Records, reports and studies are kept apart; full texts
       that could not be obtained are counted as "not retrieved" and their eligibility, assessed on title/abstract instead,
       is shown as a separate path so that every identity reconciles. Nothing is filled in to complete the diagram. */
+  /* one source can appear in several rounds (citation searching is repeated for newly eligible records): its counts are added, never replaced */
+  const perSource = (log, k) => (log || []).reduce((a, l) => { a[l.db] = (a[l.db] || 0) + (+l[k] || 0); return a; }, {});
+  /** Leading heading words around an abstract ("**ABSTRACT**", "## Abstract") are layout, not text. */
+  A.bareAbstract = (t) => String(t || '').replace(/^\s*(?:#{1,6}\s*)?(?:\*\*|__)?\s*(?:abstract|abstrak)\s*[:.]?\s*(?:\*\*|__)?\s*[:.]?\s*\n+/i, '').trim();
   function prisma(P) {
     const sc = (P.studies || []).map((s) => (P.screen || {})[s.id]).filter(Boolean), cand = candidates(P);
     const cnt = (arr, key) => Object.entries(arr.reduce((a, x) => { const k = x[key] || 'OTHER'; a[k] = (a[k] || 0) + 1; return a; }, {})).sort((a, b) => b[1] - a[1]);
@@ -2221,7 +2225,7 @@ window.ARS_NET = { t: Date.now(), limit: 250000 };
     const ex = cand.map((s) => P.extract && P.extract[s.id]).filter(Boolean), notAssessed = cand.filter((s) => !(P.extract && P.extract[s.id])).length;
     const log = P.searchLog || [];
     const guideline = { slr: 'PRISMA 2020', meta: 'PRISMA 2020', scoping: 'PRISMA-ScR', conceptual: 'Source selection flow (systematic search; not a PRISMA-compliant review)' }[P.method] || 'Selection flow';
-    return { guideline, bySource: Object.fromEntries(log.map((l) => [l.db, l.retrieved])), hitsBySource: Object.fromEntries(log.map((l) => [l.db, l.total])),
+    return { guideline, bySource: perSource(log, 'retrieved'), hitsBySource: perSource(log, 'total'),
       retrievalCapped: log.filter((l) => l.total != null && l.retrieved < l.total).map((l) => `${l.db}: ${l.retrieved} of ${l.total} retrieved`),
       identified: P.nRecords, duplicates: P.nRecords - (P.studies || []).length, screened: (P.studies || []).length, undecided: (P.studies || []).length - sc.length,
       excludedTA: sc.filter((x) => x.dec === 'exclude').length, reasonsTA: cnt(sc.filter((x) => x.dec === 'exclude'), 'code').map(([k, v]) => [nice(k), v]),
@@ -2460,6 +2464,9 @@ window.ARS_NET = { t: Date.now(), limit: 250000 };
       an.figNetwork = A.networkSVG(an.network.nodes, an.network.edges, `Co-authorship network (sample of ${an.sampleSize} works)`);
       return;
     }
+    if (an.prisma && (P.searchLog || []).length) { an.prisma.bySource = perSource(P.searchLog, 'retrieved'); an.prisma.hitsBySource = perSource(P.searchLog, 'total'); }
+    for (const m of [P.manuscript, P.manuscriptAlt]) if (m && typeof m.abstract === 'string') m.abstract = A.bareAbstract(m.abstract) || m.abstract;
+    if (an.prisma && P.manuscript && P.manuscript.audit && prismaValidate(an.prisma).checks.every((c) => c.ok)) P.manuscript.audit.defects = P.manuscript.audit.defects.filter((d) => d.code !== 'FLOW_INCONSISTENT');
     if (an.prisma) { an.prismaCheck = prismaValidate(an.prisma); an.figPrisma = A.prismaSVG(an.prisma, 'en', an.prismaCheck); } // conceptual v2: no PRISMA diagram
     an.figYears = A.barSVG(an.years.map(([k, v]) => ({ k, v })), { title: 'Included studies by publication year', xLabel: 'Year' });
     (an.pooled || []).forEach((p) => { p.forest = A.forestSVG(p.rows, p.re, { measure: p.measure, back: p.ratio ? Math.exp : (x) => x, ref: 0 }); });
@@ -2676,6 +2683,7 @@ window.ARS_NET = { t: Date.now(), limit: 250000 };
     if (!ms.abstract) {
       ms.abstract = await svc.ai.ask(`${A.abstractDirective && A.abstractDirective(P) ? 'Write the abstract (max 300 words; each heading followed by a colon). ' + A.abstractDirective(P) : 'Write a structured abstract (max 250 words; labels: Background, Methods, Results, Conclusions — each label followed by a colon)'} in ${langName(P)} for this ${m.label}. Use ONLY facts and numbers from the pack; no citations.\nTitle: ${ms.titleInfo.title}\nPACK: ${JSON.stringify({ question: P.protocol.question, databases: (P.searchLog || []).map((l) => l.db), results: pack })}`, { tier: 'complex' });
     }
+    ms.abstract = A.bareAbstract(ms.abstract) || ms.abstract;
     ms.title = ms.titleInfo.title; ms.keywords = P.protocol.keywords || []; ms.target = [Math.round(total * 0.8), Math.round(total * 1.25)];
     placeExhibits(ms, buildTablesFigures(P));
     const refsAll = {}; for (const s of [...((P.method === 'bibliometric' || P.method === 'bslr') ? A.biblioEligible(P) : included(P)), ...bgStudies]) refsAll[s.id] = refFor(s);
