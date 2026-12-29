@@ -165,7 +165,7 @@ window.ARS_NET = { t: Date.now(), limit: 250000 };
 </head>
 <body>
 <header class="top"><div class="wrap">
-  <a class="brand" href="#home">Autonomous Research <span>Studio</span><small>v15.0</small></a>
+  <a class="brand" href="#home">Autonomous Research <span>Studio</span><small>v15.1</small></a>
   <nav aria-label="Navigasi utama">
     <a href="#home" data-nav="home">Beranda</a>
     <a href="#articles" data-nav="articles">Artikel Saya</a>
@@ -7658,7 +7658,7 @@ Return ONLY JSON {"summary":"2 sentences","points":[up to 7 of {"point":"...","v
     if (P.gateKey) return A.ctl.gateHTML(P);
     if (A.c2 && A.c2.is(P)) return A.ctl.protocolExtras(P) + gateC2(P);
     const p = P.protocol || {}, fw = p.pico || p.pcc || null;
-    return `<div class="notice warn" id="gate"><h2 style="font-size:20px">Setujui rencana penelitian</h2><p>Baca ringkasannya, ubah bila perlu, lalu setujui. ${P.guided ? 'Berikutnya ARS hanya berhenti untuk keputusan ini: ${A.ctl.gatesOf(P).slice(1).join(', ')}.' : 'Setelah itu studio berjalan sendiri sampai naskah selesai.'}</p>${A.ctl.protocolExtras(P)}
+    return `<div class="notice warn" id="gate"><h2 style="font-size:20px">Setujui rencana penelitian</h2><p>Baca ringkasannya, ubah bila perlu, lalu setujui. ${P.guided ? 'Berikutnya ARS hanya berhenti untuk keputusan ini: ' + A.ctl.gatesOf(P).slice(1).join(', ') + '.' : 'Setelah itu studio berjalan sendiri sampai naskah selesai.'}</p>${A.ctl.protocolExtras(P)}
       <label class="f" for="g-title">Judul kerja</label><input type="text" id="g-title" value="${esc(p.title)}">
       <label class="f" for="g-q" style="margin-top:10px">Pertanyaan penelitian</label><textarea id="g-q" rows="2">${esc(p.question)}</textarea>
       ${p.framework && p.framework.name ? `<p style="font-size:14px;color:var(--mute)"><b>Kerangka pertanyaan: ${esc(p.framework.name)}</b> — ${esc(p.framework.justification || '')}<br>${Object.entries(p.framework.elements || {}).map(([k, v]) => `<b>${esc(k)}</b>: ${esc(v)}`).join(' · ')}</p>` : fw ? `<p style="font-size:14px;color:var(--mute)">${Object.entries(fw).map(([k, v]) => `<b>${esc(k)}</b>: ${esc(v)}`).join(' · ')}</p>` : ''}
