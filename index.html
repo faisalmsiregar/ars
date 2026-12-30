@@ -3,6 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<script>/* v17.0: a tablet shows the same page as the laptop. The page is laid out at laptop width and fitted to the screen; pinch still zooms. */
+(function(){var w=Math.min(screen.width,screen.height);window.ARS_TABLET=navigator.maxTouchPoints>0&&!/Windows|Macintosh|CrOS/.test(navigator.userAgent)&&w>=600&&w<=1100;
+window.arsViewport=function(){if(!window.ARS_TABLET)return;var big=false;try{big=localStorage.getItem('ars_view')==='besar'}catch(e){}var land=matchMedia('(orientation:landscape)').matches;
+var c=(big?'width=device-width, initial-scale=1':'width='+(land?1280:960))+', viewport-fit=cover',m=document.querySelector('meta[name=viewport]');if(m.content!==c)m.content=c};
+arsViewport();matchMedia('(orientation:landscape)').addEventListener('change',arsViewport)})();</script>
 <meta name="theme-color" content="#05698a">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
@@ -165,13 +170,14 @@ window.ARS_NET = { t: Date.now(), limit: 250000 };
 </head>
 <body>
 <header class="top"><div class="wrap">
-  <a class="brand" href="#home">Autonomous Research <span>Studio</span><small>v16.1</small></a>
+  <a class="brand" href="#home">Autonomous Research <span>Studio</span><small>v17.0</small></a>
   <nav aria-label="Navigasi utama">
     <a href="#home" data-nav="home">Beranda</a>
     <a href="#articles" data-nav="articles">Artikel Saya</a>
     <a href="#webriset" data-nav="webriset">Riset Web</a>
     <a href="#journals" data-nav="journals">Journal Intelligence</a>
     <a href="#template" data-nav="template">Template Jurnal</a>
+    <a href="#tablet" data-nav="tablet">Laptop &amp; Tablet</a>
     <a href="#settings" data-nav="settings">Pengaturan</a>
   </nav>
 </div></header>
@@ -7382,6 +7388,94 @@ Do not add facts, examples, citations, opinions, slang or errors. Stay in the la
 </script>
 
 <script>
+/* v17.0: the same studio on the laptop and on the tablet. Articles and keys live in each browser, so one encrypted file carries them across.
+   Nothing on the receiving device is lost: an article changed on both sides is added as a copy, and a replaced one is backed up first. */
+(function (G) {
+  'use strict';
+  const A = G.ARS, esc = A.esc, $ = (s) => document.querySelector(s), T = (A.transfer = {});
+  const URL_TABLET = 'https://faisalmsiregar.github.io/ars/#tablet', MAGIC = 'ARSPINDAH1', ABC = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+  const ls = (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } }, js = (t) => { try { return JSON.parse(t); } catch (e) { return null; } };
+  const say = (id, t, c = '') => { const m = $(id); if (m) m.innerHTML = t ? `<span class="${c}">${esc(t)}</span>` : ''; };
+  const LOCAL = ['updated', 'heartbeat', 'xfer', 'imported', 'backupAt', 'qualityStatus', 'status', 'runner', 'folder', 'integrity', 'loadWarn', 'elsewhere', 'interrupted', 'resumeHint', 'autoTries', 'prog', 'kind', 'events'];
+  const canon = (x) => JSON.stringify(x, (k, v) => (v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.keys(v).sort().map((q) => [q, v[q]])) : v));
+  const empty = (v) => v == null || (typeof v === 'object' && !Object.keys(v).length);
+  /** Fingerprint of the research content only: things each device sets for itself do not count as a change. */
+  T.rev = (P) => { const b = A.app.strip(P); for (const k of Object.keys(b)) if (k[0] === '_' || LOCAL.includes(k) || empty(b[k])) delete b[k]; delete b.id; return A.sha256(canon(b)); };
+
+  // ---- one file: gzip, then AES-GCM with a key made from the code shown on the sending device
+  const pipe = async (u8, S) => new Uint8Array(await new Response(new Blob([u8]).stream().pipeThrough(S)).arrayBuffer()), enc = new TextEncoder();
+  const keyOf = async (code, salt, use) => crypto.subtle.deriveKey({ name: 'PBKDF2', salt, iterations: 600000, hash: 'SHA-256' }, await crypto.subtle.importKey('raw', enc.encode(code), 'PBKDF2', false, ['deriveKey']), { name: 'AES-GCM', length: 256 }, false, [use]);
+  const clean = (c) => String(c || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  T.newCode = () => { let s = ''; while (s.length < 10) for (const b of crypto.getRandomValues(new Uint8Array(16))) if (b < 248 && s.length < 10) s += ABC[b % 31]; return s.slice(0, 5) + '-' + s.slice(5); };
+  T.seal = async (obj, code) => { const salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12)), body = await pipe(enc.encode(JSON.stringify(obj)), new CompressionStream('gzip'));
+    return new Blob([MAGIC, salt, iv, await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await keyOf(clean(code), salt, 'encrypt'), body)], { type: 'application/octet-stream' }); };
+  T.open = async (file, code) => { const u = new Uint8Array(await file.arrayBuffer()), n = MAGIC.length; if (new TextDecoder().decode(u.slice(0, n)) !== MAGIC) throw new Error('ini bukan file pindahan ARS'); let body;
+    try { body = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: u.slice(n + 16, n + 28) }, await keyOf(clean(code), u.slice(n, n + 16), 'decrypt'), u.slice(n + 28)); } catch (e) { throw new Error('kode tidak cocok, atau file rusak saat dikirim'); }
+    return JSON.parse(new TextDecoder().decode(await pipe(new Uint8Array(body), new DecompressionStream('gzip')))); };
+
+  const KEEP = ['ars_scopus_v1', 'ars_voice_sample', 'ars_webresearch_v1', 'ars_mode'];
+  T.collect = async (upd = () => {}) => { const S = A.app.S, out = { v: 1, t: Date.now(), projects: [], pdf: [], folders: S.folders || [], cfg: A.providers.getCfg(), gateways: A.providers.gateways(), ls: {} }; let i = 0;
+    for (const k of KEEP) if (ls(k) != null) out.ls[k] = ls(k);
+    for (const id of [...S.projects.keys()]) { upd(`Mengemas artikel ${++i} dari ${S.projects.size}…`); const P = await A.app.full(id); if (!P) continue;
+      if ((P.integrity || {}).status === 'incomplete') throw new Error(`artikel "${A.app.title(P)}" tidak lengkap di perangkat ini; pulihkan dulu`);
+      out.projects.push({ rev: await T.rev(P), base: (P.xfer || {}).rev || null, updated: P.updated || 0, body: A.app.strip(P) });
+      for (const s of Object.keys(P.fulltext || {})) { const t = await A.pdfStore.get(`${id}|${s}`).catch(() => null); if (t) out.pdf.push([id, s, t]); } }
+    return out; };
+  T.apply = async (d, upd = () => {}) => { if (!d || d.v !== 1 || !Array.isArray(d.projects)) throw new Error('isi file tidak dikenali'); const S = A.app.S, r = { added: 0, replaced: 0, same: 0, newer: 0, copied: 0, failed: [], keys: 0, gate: false }, ids = {}; let i = 0;
+    for (const x of d.projects) { upd(`Menerima artikel ${++i} dari ${d.projects.length}…`); const N = x.body, old = N.id, name = A.app.title(N);
+      try { if (await T.rev(N) !== x.rev) throw new Error('isi berubah saat dikirim');
+        const L = S.projects.has(old) ? await A.app.full(old) : null; let how = 'added';
+        if (L) { const lr = await T.rev(L), lx = L.xfer || {};
+          if (lr === x.rev) how = 'same'; else if (lx.rev === x.rev) how = 'newer'; // here: that same version plus later work
+          else if (S.running.get(old)) throw new Error('sedang berjalan di perangkat ini; jeda dulu');
+          else if (lr === x.base || (lr === lx.rev && x.updated > (lx.src || 0))) { if (!A.backup) throw new Error('cadangan tidak tersedia'); await A.backup.put(L); how = 'replaced'; }
+          else if (lr === lx.rev) how = 'newer';
+          else { const twin = [...S.projects.values()].find((p) => p.xfer && p.xfer.of === old && p.xfer.rev === x.rev); if (twin) how = 'same'; else { N.id = `${old}_imp${Date.now().toString(36)}`; N.displayName = `${name} (dari perangkat lain)`; how = 'copied'; } } }
+        if (how !== 'same' && how !== 'newer') { delete N._lazy; delete N._manifest; if (N.status === 'running') N.status = 'paused'; N.xfer = { rev: await T.rev(N), src: x.updated, at: Date.now(), ...(N.id !== old ? { of: old, rev: x.rev } : {}) }; A.regenFigures(N); S.projects.set(N.id, N); await A.app.save(N);
+          const st = S.saveState.get(N.id) || {}; if (!st.ok) throw new Error(st.msg || 'belum tersimpan'); }
+        ids[old] = N.id; r[how]++; } catch (e) { r.failed.push(`${name}: ${e.message || e}`); } }
+    for (const [p, s, t] of d.pdf || []) if (ids[p]) { const k = `${ids[p]}|${s}`; if (!(await A.pdfStore.get(k).catch(() => null))) await A.pdfStore.put(k, t).catch(() => r.failed.push('teks satu PDF belum tersimpan')); }
+    const have = new Set((S.folders || []).map((f) => f.id)), nf = (d.folders || []).filter((f) => !have.has(f.id)); if (nf.length) { S.folders = [...(S.folders || []), ...nf]; await A.app.saveFolders(); }
+    const cfg = A.providers.getCfg(), pool = (cfg.pool || []).filter((q) => q && q.apiKey); for (const q of (d.cfg || {}).pool || []) if (q && q.apiKey && !pool.some((z) => z.apiKey === q.apiKey)) { pool.push(q); r.keys++; }
+    A.providers.saveCfg({ ...(d.cfg || {}), ...((cfg.pool || []).length ? cfg : {}), pool, email: cfg.email || (d.cfg || {}).email || '' });
+    const g = A.providers.gateways(); for (const [k, q] of Object.entries(d.gateways || {})) if (!g[k] && A.providers.GATEWAYS[k] && q && q.key) { const here = /\/\/(?:localhost|127\.|\[::1\])/.test(q.base || ''); g[k] = { ...q, on: here ? false : q.on }; if (here) r.gate = true; } A.providers.saveGateways(g); // "localhost" means the sending device
+    for (const k of KEEP) if ((d.ls || {})[k] != null && !ls(k)) { try { localStorage.setItem(k, d.ls[k]); } catch (e) { r.failed.push('sebagian pengaturan belum tersimpan'); } }
+    const w = js(ls('ars_webresearch_v1')); if (w && A.v16) Object.assign(A.v16.web, w);
+    return r; };
+
+  // ---- page
+  const QR = '<svg role="img" aria-label="Kode QR alamat ARS untuk tablet" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 37 37"><path stroke="#000" d="M2 2.5h7m1 0h2m1 0h1m2 0h2m1 0h1m4 0h1m3 0h7m-33 1h1m5 0h1m1 0h3m1 0h1m3 0h1m1 0h1m1 0h3m3 0h1m5 0h1m-33 1h1m1 0h3m1 0h1m3 0h1m2 0h2m1 0h1m1 0h1m2 0h2m1 0h1m1 0h1m1 0h3m1 0h1m-33 1h1m1 0h3m1 0h1m2 0h1m1 0h1m1 0h1m1 0h2m1 0h1m1 0h3m1 0h1m1 0h1m1 0h3m1 0h1m-33 1h1m1 0h3m1 0h1m5 0h2m2 0h1m1 0h1m4 0h2m1 0h1m1 0h3m1 0h1m-33 1h1m5 0h1m3 0h1m2 0h1m2 0h3m3 0h1m3 0h1m5 0h1m-33 1h7m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h7m-24 1h1m2 0h3m3 0h1m1 0h1m2 0h2m-24 1h1m4 0h6m1 0h3m1 0h2m3 0h1m1 0h2m5 0h2m-33 1h1m1 0h1m1 0h2m4 0h1m5 0h4m2 0h2m4 0h4m-32 1h1m1 0h9m1 0h3m1 0h2m2 0h1m5 0h1m1 0h1m1 0h2m-31 1h3m1 0h1m1 0h1m1 0h4m2 0h6m1 0h4m1 0h5m-31 1h2m1 0h1m1 0h2m1 0h1m4 0h1m2 0h1m1 0h1m3 0h1m2 0h2m3 0h1m-32 1h1m3 0h2m1 0h3m1 0h1m2 0h1m1 0h8m2 0h2m1 0h4m-33 1h4m1 0h4m2 0h4m1 0h2m2 0h3m1 0h5m1 0h2m-31 1h1m1 0h2m2 0h1m1 0h4m1 0h2m2 0h1m4 0h3m1 0h1m1 0h2m1 0h1m-30 1h5m3 0h2m1 0h1m2 0h2m3 0h1m2 0h1m1 0h2m3 0h1m-32 1h1m1 0h2m2 0h2m4 0h1m1 0h6m1 0h2m2 0h1m2 0h2m1 0h1m-33 1h2m3 0h2m3 0h1m4 0h2m2 0h1m1 0h1m1 0h1m3 0h1m1 0h2m1 0h1m-32 1h1m2 0h2m1 0h5m1 0h1m1 0h1m1 0h1m2 0h1m3 0h3m1 0h5m-32 1h4m1 0h2m4 0h3m1 0h3m3 0h2m3 0h3m1 0h1m-32 1h2m1 0h1m1 0h1m2 0h3m3 0h1m3 0h2m2 0h2m4 0h1m-29 1h1m4 0h11m1 0h1m7 0h1m1 0h2m1 0h2m-32 1h1m1 0h1m1 0h2m5 0h1m2 0h5m1 0h1m1 0h1m1 0h1m1 0h1m2 0h2m-31 1h4m2 0h3m2 0h2m1 0h1m1 0h2m2 0h1m2 0h6m-21 1h5m2 0h3m1 0h2m3 0h1m3 0h1m1 0h1m1 0h1m-33 1h7m1 0h3m4 0h3m3 0h1m1 0h2m1 0h1m1 0h1m1 0h2m-32 1h1m5 0h1m3 0h3m2 0h6m2 0h2m3 0h3m-31 1h1m1 0h3m1 0h1m2 0h4m1 0h2m1 0h2m3 0h1m1 0h6m1 0h2m-33 1h1m1 0h3m1 0h1m2 0h1m2 0h1m1 0h4m1 0h3m1 0h3m1 0h4m1 0h1m-33 1h1m1 0h3m1 0h1m3 0h1m1 0h2m1 0h2m2 0h7m1 0h2m1 0h3m-33 1h1m5 0h1m1 0h1m2 0h1m2 0h1m1 0h1m1 0h2m2 0h1m2 0h6m-31 1h7m2 0h4m5 0h1m1 0h1m1 0h6m3 0h1"/></svg>';
+  T.view = (app) => { const n = A.app.S.projects.size, tab = G.ARS_TABLET, big = ls('ars_view') === 'besar';
+    const recv = `<div class="card" style="margin-bottom:18px"><h2 style="font-size:20px">Terima di perangkat ini</h2><p style="font-size:14px">Pilih file pindahan, lalu ketik kode yang tampil di perangkat pengirim. Artikel yang sudah ada di sini tidak dihapus.</p>
+        <label class="f" for="tf-file">File pindahan (.ars)</label><input type="file" id="tf-file" style="width:100%;padding:10px;border:1px solid var(--line);border-radius:10px">
+        <label class="f" for="tf-code" style="margin-top:12px">Kode</label><input type="text" id="tf-code" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXXX-XXXXX" style="max-width:260px;letter-spacing:.08em">
+        <div class="row" style="margin-top:12px"><button class="btn" type="button" data-tf="in">Terima semuanya</button></div><p id="tf-inmsg" role="status" style="font-size:14px;margin:8px 0 0"></p></div>`;
+    const send = `<div class="card" style="margin-bottom:18px"><h2 style="font-size:20px">Kirim dari perangkat ini</h2><p style="font-size:14px">Membuat satu file terkunci berisi ${n} artikel, folder, kunci AI, dan pengaturan perangkat ini.</p>
+        <div class="row"><button class="btn" type="button" data-tf="out">Buat file pindahan</button></div><div id="tf-outmsg" role="status" style="font-size:14px;margin:8px 0 0"></div></div>`;
+    app.innerHTML = `<section class="band hero"><div class="wrap"><h1>Laptop &amp; Tablet</h1><p class="lede">Web yang sama di dua perangkat. Artikel dan kunci tersimpan di masing-masing perangkat, jadi pindahkan lewat satu file.</p>
+      ${tab ? recv + send : send + recv}
+      <div class="card"><h2 style="font-size:20px">${tab ? 'Pasang di layar utama' : 'Buka di tablet'}</h2>${tab ? `<p style="font-size:14px">Tekan menu ⋮ di Chrome, lalu <b>Tambahkan ke layar utama</b> atau <b>Instal aplikasi</b>. ARS terbuka seperti aplikasi, tanpa bilah alamat.</p>
+        <div class="row"><button class="btn alt" type="button" data-tf="view">${big ? 'Pakai tampilan laptop' : 'Pakai huruf lebih besar'}</button><span style="font-size:14px;color:var(--mute)">Sekarang: ${big ? 'huruf besar' : 'tampilan laptop'}</span></div>`
+      : `<div class="row" style="gap:20px"><div style="width:150px;background:#fff;border-radius:10px;padding:6px">${QR}</div><div style="flex:1;min-width:220px"><p style="font-size:14px;margin-top:0">Pindai dengan kamera tablet, atau buka alamat ini di Chrome:</p><p style="overflow-wrap:anywhere"><a href="${URL_TABLET}">${URL_TABLET}</a></p></div></div>`}</div>
+      <p style="font-size:13px;color:var(--mute);margin-top:14px">Perubahan di satu perangkat tidak muncul sendiri di perangkat lain. Untuk membawa pulang hasil kerja, buat file pindahan lagi dari perangkat yang terakhir dipakai. Jalankan satu artikel di satu perangkat saja.</p></div></section>`; };
+
+  let last = null;
+  document.addEventListener('click', async (e) => { const b = e.target.closest && e.target.closest('[data-tf]'); if (!b || b.disabled) return; const k = b.dataset.tf;
+    if (k === 'view') { try { localStorage.setItem('ars_view', ls('ars_view') === 'besar' ? 'laptop' : 'besar'); } catch (x) { /* private mode */ } if (G.arsViewport) G.arsViewport(); return T.view(document.querySelector('#app') || document.querySelector('main')); }
+    if (k === 'save' && last) { const a = document.createElement('a'); a.href = URL.createObjectURL(last.blob); a.download = last.name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 5000); return; }
+    b.disabled = true;
+    try {
+      if (k === 'out') { if (A.app.S.running.size && [...A.app.S.running.values()].some(Boolean)) throw new Error('masih ada artikel yang berjalan; jeda dulu agar isinya utuh'); const d = await T.collect((t) => say('#tf-outmsg', t)); say('#tf-outmsg', 'Mengunci file…'); const code = T.newCode(); last = { blob: await T.seal(d, code), name: `ARS-pindahan-${new Date().toISOString().slice(0, 10)}.ars` };
+        $('#tf-outmsg').innerHTML = `<div class="notice info"><p style="margin:0 0 6px">File siap: ${d.projects.length} artikel, ${(d.cfg.pool || []).filter((q) => q && q.apiKey).length} kunci AI, ${(last.blob.size / 1048576).toFixed(1)} MB.</p><p style="margin:0">Kode: <b id="tf-shown" style="font-size:24px;letter-spacing:.08em;user-select:all">${code}</b></p><p style="margin:6px 0 10px">Catat kodenya; tidak bisa dilihat lagi setelah halaman ditutup. Jangan kirim kode bersama filenya.</p><button class="btn" type="button" data-tf="save">Simpan file</button></div>`; }
+      if (k === 'in') { const f = $('#tf-file').files[0], c = $('#tf-code').value; if (!f) throw new Error('pilih filenya dulu'); if (clean(c).length !== 10) throw new Error('kode terdiri dari 10 huruf dan angka'); say('#tf-inmsg', 'Membuka file…'); const r = await T.apply(await T.open(f, c), (t) => say('#tf-inmsg', t));
+        const L = [[r.added, 'artikel baru'], [r.replaced, 'diperbarui (versi lama dicadangkan)'], [r.copied, 'ditambahkan sebagai salinan karena kedua perangkat sama-sama berubah'], [r.same, 'sudah sama'], [r.newer, 'dibiarkan karena versi di sini lebih baru'], [r.keys, 'kunci AI baru']].filter((x) => x[0]).map((x) => `${x[0]} ${x[1]}`);
+        $('#tf-inmsg').innerHTML = `<div class="notice ${r.failed.length ? 'warn' : 'info'}"><b>${r.failed.length ? 'Selesai sebagian' : 'Selesai'}.</b> ${esc(L.join('; ') || 'tidak ada yang perlu dipindahkan')}.${r.failed.length ? `<br>Belum masuk: ${esc(r.failed.join('; '))}.` : ''}${r.gate ? '<br>Gerbang OmniRoute/FreeLLMAPI dimatikan di sini karena programnya ada di perangkat pengirim.' : ''}<br><a href="#articles">Buka Artikel Saya</a></div>`; } }
+    catch (x) { say(k === 'out' ? '#tf-outmsg' : '#tf-inmsg', `Belum berhasil: ${x.message || x}.`, 's-failed'); } finally { b.disabled = false; } });
+})(typeof globalThis !== 'undefined' ? globalThis : this);
+
+</script>
+
+<script>
 /* Autonomous Research Studio — application shell: capabilities, storage, views, exports. */
 {
   'use strict';
@@ -7582,7 +7676,7 @@ Do not add facts, examples, citations, opinions, slang or errors. Stay in the la
 
   // ------------------------------------------------------------------ routing
   function route() { const h = (location.hash || '#home').slice(1); $$('nav a').forEach((a) => a.setAttribute('aria-current', h.startsWith(a.dataset.nav) || (a.dataset.nav === 'articles' && h.startsWith('p-')) ? 'page' : 'false'));
-    if (h.startsWith('p-')) { const [id, tab] = h.slice(2).split('/'); if (tab) S.tab[id] = tab; return viewProject(id); } if (h === 'articles') return viewArticles(); if (h === 'journals') return viewJournals(); if (h === 'template') return viewTemplate(); if (h === 'settings') return viewSettings(); if (h === 'webriset') return A.v16.webView(app); return viewHome(); }
+    if (h.startsWith('p-')) { const [id, tab] = h.slice(2).split('/'); if (tab) S.tab[id] = tab; return viewProject(id); } if (h === 'articles') return viewArticles(); if (h === 'journals') return viewJournals(); if (h === 'template') return viewTemplate(); if (h === 'settings') return viewSettings(); if (h === 'webriset') return A.v16.webView(app); if (h === 'tablet') return A.transfer.view(app); return viewHome(); }
   window.addEventListener('hashchange', route);
 
   const TAB = (() => { try { let t = sessionStorage.getItem('ars_tab'); if (!t) { t = 't' + Math.random().toString(36).slice(2); sessionStorage.setItem('ars_tab', t); } return t; } catch (e) { return 't' + Math.random().toString(36).slice(2); } })(); // same tab survives a reload
@@ -7814,7 +7908,7 @@ Do not add facts, examples, citations, opinions, slang or errors. Stay in the la
     <ol style="font-size:15px;line-height:1.7;margin:0 0 10px;padding-left:22px">${extra ? '<li><b>Paling ampuh, untuk pelanggan Google AI Pro/Ultra:</b> buka <a href="https://aistudio.google.com/" target="_blank" rel="noopener">AI Studio</a>, tekan <b>Claim monthly credits</b>, dan pasang ke project kunci Anda. Batas gratis harian lalu tidak berlaku. Google meminta saldo awal minimal 5 dolar. Setelah itu tekan Coba lanjutkan sekarang.</li><li><b>Tambahan gratis:</b> buat kunci di <a href="https://console.groq.com/keys" target="_blank" rel="noopener">Groq</a>, lalu tempel di kotak ini. Cukup untuk membantu skrining, tetapi jatah hariannya kecil.</li></ol>' : `<li>Buka <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google AI Studio</a>, tekan <b>Create API key</b>, lalu salin kuncinya (gratis).</li><li>Tempel di kotak ini. Pengujian, penyimpanan dan kelanjutan artikel berjalan otomatis.</li></ol>`}
     <textarea id="kb-text" rows="2" autocomplete="off" spellcheck="false" aria-label="Tempel kunci AI" style="width:100%;font-family:monospace;font-size:14px" placeholder="Tempel kunci di sini"></textarea>
     <div class="row" style="gap:8px;margin-top:8px;flex-wrap:wrap"><button class="btn" type="button" id="kb-go">Uji &amp; lanjutkan</button><label class="btn alt" style="cursor:pointer">Ambil dari file cadangan kunci<input type="file" id="kb-file" accept=".json,application/json" hidden></label></div>
-    <p style="font-size:13px;color:var(--mute);margin:8px 0 0">Sudah punya kunci di tablet? Di sana buka Pengaturan, tekan Unduh cadangan kunci, lalu ambil filenya di sini. Kunci hanya tersimpan di browser perangkat ini.</p>
+    <p style="font-size:13px;color:var(--mute);margin:8px 0 0">Sudah memakai ARS di perangkat lain? Pindahkan artikel dan kuncinya sekaligus lewat <a href="#tablet">Laptop &amp; Tablet</a>. Kunci hanya tersimpan di browser perangkat ini.</p>
     <div id="kb-msg" role="status" style="font-size:14px;margin-top:8px"></div></div>`; }
   async function useKeys(text, pairs) { if (S.kbBusy) return; const box = $('#keybox'), onlyId = location.hash.startsWith('#p-') && S.cur ? S.cur.id : null, say = (t, c = '') => { const m = $('#kb-msg'); if (m) m.innerHTML = `<span class="${c}">${esc(t)}</span>`; };
     const found = pairs || [...new Set(String(text || '').split(/[\s,;]+/).map((t) => t.replace(/^["'`]+|["'`]+$/g, '')).filter((t) => t.length >= 20))].map((t) => [A.providers.detectKey(t), t]).filter(([pv]) => pv);
@@ -8434,7 +8528,7 @@ Do not add facts, examples, citations, opinions, slang or errors. Stay in the la
     finally { S.nlmBusy = false; b.disabled = false; } });
 
   function bindProject(P) { S.cur = P; }
-  A.app = { S, svc, full: (id) => full(id), save: (P) => saveProject(P), start: (P) => start(P), render: (P, soft) => renderProject(P, soft) };
+  A.app = { S, svc, full: (id) => full(id), strip: (P) => stripSvg(P), title: (P) => titleOf(P), saveFolders: () => saveFolders(), save: (P) => saveProject(P), start: (P) => start(P), render: (P, soft) => renderProject(P, soft) };
   app.addEventListener('change', async (e) => { const inp = e.target; if (!inp || inp.id !== 'g-imp' || !inp.files || !inp.files[0]) return; const P = S.cur; if (!P) return;
     const msg = $('#g-impmsg'), f = inp.files[0]; msg.textContent = 'Membaca file…';
     try { if (f.size > 25e6) throw new Error('file lebih dari 25 MB'); const r = A.importAny(await f.text(), f.name);
