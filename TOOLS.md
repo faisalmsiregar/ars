@@ -1,6 +1,6 @@
 # Alat, arsitektur, dan cara kembali ke versi lama
 
-Berlaku untuk v18.3. Seluruh aplikasi ada di `index.html`; `sw.js` mengatur pembaruan. Tidak ada server.
+Berlaku untuk v18.4. Seluruh aplikasi ada di `index.html`; `sw.js` mengatur pembaruan. Tidak ada server.
 
 ## Alat yang dipakai
 
