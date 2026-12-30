@@ -1,6 +1,6 @@
 # Alat, arsitektur, dan cara kembali ke versi lama
 
-Berlaku untuk v15.9. Seluruh aplikasi ada di `index.html`; `sw.js` mengatur pembaruan. Tidak ada server.
+Berlaku untuk v16.0. Seluruh aplikasi ada di `index.html`; `sw.js` mengatur pembaruan. Tidak ada server.
 
 ## Alat yang dipakai
 
@@ -12,6 +12,9 @@ Berlaku untuk v15.9. Seluruh aplikasi ada di `index.html`; `sw.js` mengatur pemb
 | Impor | RIS, BibTeX, CSV, TSV, WoS, NBIB, PubMed XML, EndNote XML, JSON (CSL, OpenAlex) | sumber dan berkas asal dicatat |
 | Teks lengkap | PubMed Central; PDF dari pengguna lewat pdf.js 3.11 | PDF pindaian belum terbaca (tanpa OCR) |
 | Penulisan dan penilaian | Gemini, Groq, Cohere, Mistral dan lainnya, memakai kunci pengguna | ChatGPT lewat salin dan tempel |
+| Gerbang model | OmniRoute dan FreeLLMAPI (MIT), berjalan di perangkat pengguna | dipakai setelah kunci langsung habis kuota; layanan tanpa akun, model tanpa kunci, dan nama samaran disaring |
+| Penyuntingan gaya | aturan disadur dari humanizer oleh Siqi Chen (MIT, github.com/blader/humanizer) | sitasi, angka, kutipan, dan kekuatan klaim dibandingkan; bukan alat mengakali detektor AI |
+| Riset web | Perplexity lewat akun pengguna (salin-tempel), atau pencarian OmniRoute | setiap DOI diperiksa di Crossref; API Perplexity menolak panggilan dari browser |
 | Gambar | mesin SVG sendiri (PRISMA, peta literatur, celah, peta dunia, model) | SVG, PNG, PDF |
 | Dokumen | mesin DOCX dan PDF sendiri | |
 
@@ -32,6 +35,7 @@ Rencana, skrining, inti artikel, simpulan. Berlaku untuk proyek baru dengan cara
 
 Proyek ada di browser, bukan di repositori, jadi mengembalikan kode tidak menghapus proyek.
 
+- v15.9: commit `506640a`
 - v14.4: commit `e30a0c4`
 - v13.3: commit `debfc5d`
 
