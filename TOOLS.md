@@ -1,6 +1,6 @@
 # Alat, arsitektur, dan cara kembali ke versi lama
 
-Berlaku untuk v16.0. Seluruh aplikasi ada di `index.html`; `sw.js` mengatur pembaruan. Tidak ada server.
+Berlaku untuk v16.1. Seluruh aplikasi ada di `index.html`; `sw.js` mengatur pembaruan. Tidak ada server.
 
 ## Alat yang dipakai
 

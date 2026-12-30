@@ -165,7 +165,7 @@ window.ARS_NET = { t: Date.now(), limit: 250000 };
 </head>
 <body>
 <header class="top"><div class="wrap">
-  <a class="brand" href="#home">Autonomous Research <span>Studio</span><small>v16.0</small></a>
+  <a class="brand" href="#home">Autonomous Research <span>Studio</span><small>v16.1</small></a>
   <nav aria-label="Navigasi utama">
     <a href="#home" data-nav="home">Beranda</a>
     <a href="#articles" data-nav="articles">Artikel Saya</a>
@@ -6179,7 +6179,7 @@ ${ex}`;
       return { ok: null, skipped }; };
     let wr, sc; try { wr = await tryTier('complex'); sc = await tryTier('quick'); } catch (e) { throw new Error(e.message); }
     const live = wr.ok ? true : (wr.skipped[0] || 'tidak ada model yang menjawab');
-    return { models: ids.length, writer: wr.ok || w, screener: sc.ok || q, skipped: [...new Set([...wr.skipped, ...sc.skipped])], ownMissing: ownMissing ? own : null, listNote: ids.length ? '' : listErr.get(keyOf(it)) || '', live, writerOk: !!wr.ok }; }
+    return { models: ids.length, writer: wr.ok || w, screener: sc.ok || q, skipped: [...new Set([...wr.skipped, ...sc.skipped])], ownMissing: ownMissing ? own : null, listNote: ids.length ? '' : listErr.get(keyOf(it)) || '', live, writerOk: !!wr.ok, screenerOk: !!sc.ok }; }
 
   // ------------------------------------------------------------------ Direct OpenAlex REST API (Free, CORS-enabled)
   function reconstructAbstract(inv) {
@@ -7247,8 +7247,8 @@ Return ONLY JSON {"summary":"2 sentences","points":[up to 7 of {"point":"...","v
     btn.disabled = true; say(id, 'Menguji… Bila Chrome meminta izin jaringan lokal, pilih Izinkan.');
     const all = A.providers.gateways(); all[k] = { base, key, on: true }; A.providers.saveGateways(all);
     try { const r = await A.providers.testKey({ provider: k, apiKey: key, base, gateway: true, model: '' });
-      if (!r.writerOk && !r.screener) throw new Error(`terhubung, ${r.models} model terbaca, tetapi belum ada yang menjawab (${r.live}). Tambahkan kunci penyedia di dalam gerbang`);
-      say(id, `Tersambung: ${r.models} model terbaca. Menulis: ${r.writerOk ? r.writer.model : 'belum ada model kelas atas yang menjawab'}. Menyaring: ${r.screener ? r.screener.model : 'belum ada'}.`, r.writerOk ? 's-done' : 's-waiting');
+      if (!r.writerOk && !r.screenerOk) throw new Error(`terhubung, ${r.models} model terbaca, tetapi belum ada yang menjawab (${r.live}). Tambahkan kunci penyedia di dalam gerbang`);
+      say(id, `Tersambung: ${r.models} model terbaca. Menulis: ${r.writerOk ? r.writer.model : 'belum ada model kelas atas yang menjawab'}. Menyaring: ${r.screenerOk ? r.screener.model : 'belum ada yang menjawab'}.`, r.writerOk ? 's-done' : 's-waiting');
       if (A.resumeLimited) A.resumeLimited(`${A.providers.GATEWAYS[k].name} tersambung`); }
     catch (e) { say(id, `Belum bisa dipakai: ${e.message || e}.`, 's-failed'); } finally { btn.disabled = false; } }
 
@@ -7329,15 +7329,19 @@ Do not add facts, examples, citations, opinions, slang or errors. Stay in the la
   V.sources = (text) => { let t = String(text || ''); try { t = t.replace(/%2F/gi, '/'); } catch (e) { /* as it is */ }
     const dois = [...new Set((t.match(/\b10\.\d{4,9}\/[^\s"'<>\]}|]+/g) || []).map((d) => { d = d.replace(/[?#].*$/, '').replace(/(?:\*\*|[.,;:*_])+$/, ''); while (/\)$/.test(d) && (d.match(/\(/g) || []).length < (d.match(/\)/g) || []).length) d = d.slice(0, -1).replace(/[.,;:]+$/, ''); return d.replace(/\/(?:full|abstract|pdf|html)$/i, '').toLowerCase(); }))];
     const links = [...new Set((t.match(/https?:\/\/[^\s"'<>\])]+/g) || []).map((u) => u.replace(/[.,;:*]+$/, '')))].filter((u) => !/10\.\d{4,9}\//.test(u)); return { dois, links }; };
-  async function checkDoi(doi) { let r; try { r = await fetch(`https://api.crossref.org/works/${encodeURIComponent(doi)}`); } catch (e) { return { doi, state: 'error', why: 'koneksi ke Crossref gagal' }; }
-    if (r.status === 404) return { doi, state: 'none', why: 'tidak ada di Crossref' }; if (!r.ok) return { doi, state: 'error', why: `Crossref menjawab ${r.status}` };
-    const m = (await r.json()).message || {}, title = ((m.title || [])[0] || '').replace(/<[^>]+>/g, ''); if (!title) return { doi, state: 'none', why: 'rekaman tanpa judul' };
+  /* v16.1: Crossref's "not found" reply carries no permission for browsers, so it looked like a lost connection. The filter form of the same
+     question always answers readably, with an empty list. A DOI of another agency (DataCite, for example) is looked up at doi.org before it is called missing. */
+  async function checkDoi(doi) { let r; try { r = await fetch(`https://api.crossref.org/works?rows=1&filter=doi:${encodeURIComponent(doi)}`); } catch (e) { return { doi, state: 'error', why: 'koneksi ke Crossref gagal' }; }
+    if (!r.ok) return { doi, state: 'error', why: `Crossref menjawab ${r.status}` };
+    const m = (((await r.json()).message || {}).items || [])[0];
+    if (!m) { const h = await fetch(`https://doi.org/api/handles/${encodeURI(doi)}`).then((x) => x.json()).catch(() => null); return h && h.responseCode === 1 ? { doi, state: 'other', why: 'buka dan periksa sendiri' } : { doi, state: 'none', why: 'tidak ada di Crossref' }; }
+    const title = ((m.title || [])[0] || '').replace(/<[^>]+>/g, ''); if (!title) return { doi, state: 'none', why: 'rekaman tanpa judul' };
     return { doi, state: (m['updated-by'] || []).some((u) => /retract|withdraw/i.test(u.type || '')) || /^\s*(?:retracted|withdrawn)\b/i.test(title) ? 'retracted' : 'ok', title, year: (((m.issued || {})['date-parts'] || [])[0] || [])[0] || null, venue: (m['container-title'] || [])[0] || '', authors: (m.author || []).filter((a) => a.family).map((a) => ({ family: a.family, given: a.given || '' })), raw: { title: m.title, issued: m.issued, DOI: m.DOI, author: (m.author || []).map((a) => ({ family: a.family, given: a.given, name: a.name })), 'container-title': m['container-title'], volume: m.volume, issue: m.issue, page: m.page, abstract: m.abstract ? String(m.abstract).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim() : undefined } }; }
   V.check = async (text, via, upd = () => {}) => { const s = V.sources(text); W.rows = []; W.links = s.links.slice(0, 40); W.via = via; const L = s.dois.slice(0, 60);
     for (let i = 0; i < L.length; i += 4) { upd(`Memeriksa ${Math.min(i + 4, L.length)} dari ${L.length} DOI di Crossref…`); W.rows.push(...await Promise.all(L.slice(i, i + 4).map(checkDoi))); } keep(); return W; };
   const good = () => W.rows.filter((r) => r.state === 'ok');
   const canTake = (P) => !P.manuscript && !A.app.S.running.get(P.id) && P.status !== 'running' && ((P.steps || {}).search || {}).state !== 'done' && ((P.steps || {}).collect || {}).state !== 'done';
-  function results() { if (!W.via) return ''; const L = { ok: ['Tercatat di Crossref', 's-done'], none: ['Tidak ditemukan, jangan dipakai', 's-failed'], retracted: ['Sudah ditarik, jangan dipakai', 's-failed'], error: ['Belum bisa diperiksa', 's-waiting'] }, P = [...A.app.S.projects.values()].filter(canTake);
+  function results() { if (!W.via) return ''; const L = { ok: ['Tercatat di Crossref', 's-done'], none: ['Tidak ditemukan, jangan dipakai', 's-failed'], other: ['DOI terdaftar di luar Crossref', 's-waiting'], retracted: ['Sudah ditarik, jangan dipakai', 's-failed'], error: ['Belum bisa diperiksa', 's-waiting'] }, P = [...A.app.S.projects.values()].filter(canTake);
     return `<div class="card" style="margin-top:16px"><h2 style="font-size:20px;margin-top:0">Hasil pemeriksaan sumber</h2><p style="font-size:14px">${good().length} dari ${W.rows.length} DOI tercatat di Crossref. Ini hanya membuktikan artikelnya ada. Isinya tetap harus dibaca sebelum disitasi.</p>
       ${W.rows.length ? `<div class="scroll"><table class="stack"><thead><tr><th>Artikel</th><th>DOI</th><th>Status</th></tr></thead><tbody>${W.rows.map((r) => `<tr><td>${r.title ? `${esc(r.authors[0] ? r.authors[0].family : '')} ${esc(r.year || '')}. ${esc(r.title)}. <i>${esc(r.venue)}</i>` : '—'}</td><td><a href="https://doi.org/${esc(encodeURI(r.doi))}" target="_blank" rel="noopener">${esc(r.doi)}</a></td><td class="${L[r.state][1]}">${L[r.state][0]}${r.why ? ` (${esc(r.why)})` : ''}</td></tr>`).join('')}</tbody></table></div>` : ''}
       ${W.links.length ? `<details style="margin-top:10px"><summary>${W.links.length} tautan tanpa DOI</summary><p style="font-size:14px">Tidak bisa diperiksa otomatis. Buka dan baca sendiri.</p>${W.links.map((u) => `<div style="font-size:14px;overflow-wrap:anywhere"><a href="${esc(u)}" target="_blank" rel="noopener">${esc(u)}</a></div>`).join('')}</details>` : ''}
