@@ -1,6 +1,6 @@
 # Alat, arsitektur, dan cara kembali ke versi lama
 
-Berlaku untuk v17.0. Seluruh aplikasi ada di `index.html`; `sw.js` mengatur pembaruan. Tidak ada server.
+Berlaku untuk v18.0. Seluruh aplikasi ada di `index.html`; `sw.js` mengatur pembaruan. Tidak ada server.
 
 ## Alat yang dipakai
 
@@ -17,6 +17,10 @@ Berlaku untuk v17.0. Seluruh aplikasi ada di `index.html`; `sw.js` mengatur pemb
 | Riset web | Perplexity lewat akun pengguna (salin-tempel), atau pencarian OmniRoute | setiap DOI diperiksa di Crossref; API Perplexity menolak panggilan dari browser |
 | Gambar | mesin SVG sendiri (PRISMA, peta literatur, celah, peta dunia, model) | SVG, PNG, PDF |
 | Dokumen | mesin DOCX dan PDF sendiri | |
+
+## Perbaikan referensi
+
+Referensi diperbaiki sebagai data, bukan sebagai kalimat (`js/refs18.js`). Urutan sumber per kolom: Crossref, rekaman OpenAlex asal studi, Europe PMC, lalu data dari peneliti. DOI dari peneliti atau ChatGPT hanya dipasang bila terdaftar di Crossref dengan judul yang sama. Data yang belum tercocokkan diberi tanda. Nama beraksara lain ditulis dengan huruf Latin dan perlu dicek.
 
 ## Tidak dipasang
 
